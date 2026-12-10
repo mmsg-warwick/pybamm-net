@@ -1,0 +1,174 @@
+# Project brief: composable thermodynamic DFN library on PyBaMM (SEI-ready)
+
+Dec 9, 2026 · @Someone
+
+## Purpose
+
+Build a standalone Python library on PyBaMM in which battery models are assembled from declared species, phases and reactions. Conservation laws are generated automatically, and transport and kinetics come from a constitutive layer whose parameters are physically specific (diffusivity, mobility, transference number, exchange current). Phase 1 implements the homogenised non-equilibrium-thermodynamics DFN of SEI 2 (Manmi et al.) as a full cell **without** the SEI. Every structure the SEI model needs, including the moving-boundary shell, must already have a place in the design, so that adding the SEI is an extension and not a refactor.
+
+The long-run aim is for non-equilibrium-thermodynamics (NET) models to replace the DFN family, with this library as the place they are built.
+
+## Route (decided Dec 10, 2026)
+
+There are two codes, with different jobs.
+
+- **The paper code**, `full_system_sei` (in `docs/refs/full_system_sei`), is a working, monolithic PyBaMM model of the full system with the growing SEI, with its tests and the scripts for the paper's figures. It is the source of truth for the paper *A Homogenised Model for SEI Growth in Porous Electrodes: the Full System for Spherical Particles, its Parameters, and its Implementation in PyBaMM* and is developed in its own repository. Nothing in the paper waits on this library.
+- **This library** is built against it. `full_system_sei` is its specification and its test reference: first with the layer removed, then piece by piece with the SEI.
+- **The swap.** When the library reproduces the paper's three figures (DFN limit, lithium conservation, reduced model B) to a stated tolerance, the model in the paper repository becomes a thin wrapper that installs a pinned version of the library.
+
+## Source material and audit findings
+
+**Specs.** SEI 2 (Manmi, Pohl, Landstorfer, Brosa Planella) is the primary spec: closed system (G1)–(G11), 14 unknowns and 14 equations per point, with Tables 1–2 and Eq. 26 for species production. SEI 1 (Pohl et al.) is secondary: a 1D planar OCV model that motivates the generalised mixing functions.
+
+**Repos audited (read only, nothing run).**
+
+- `full_system_sei` (added Dec 10, 2026): the paper code, and now the primary reference. One model class, `HomogenisedSEIDFN`, on `pybamm.lithium_ion.BaseModel`, so that experiments work. The SEI shell is mapped to a fixed coordinate ξ = s/L in [0, 1] and written in conservative form; its potential drop is an exact quadrature, with one algebraic unknown u = ϕ_SEI|L − ϕ_e per macroscale point; formation is one-sided through a smooth gate; the porosity falls as the layer grows. It is parametrised with PyBaMM's measured property functions (Chen2020 open-circuit potentials, electrolyte conductivity and diffusivity with Γ_e inside them) and reference Gibbs energies, under its own parameter names. Its sign convention is anodic-positive and its electrolyte potential electrostatic, as here.
+- `mmsg-warwick/parametrisation-NET`, branch `kawa_clean`: monolithic full-cell NET model (`noSEI_fullCell_NMC.py`) plus a fitted LG M50 parameter set and a PSO fitting notebook. Keep its parameter names (`delta_g_A`, `y_n0`, `lambda_e`, `kappa`, `t_plus`, `D_e`, ...) so fitted sets stay usable. Its sign convention is reduction-positive.
+- `mmsg-warwick/fixed_sei`: homogenised DFN-like model with a fixed SEI layer. Useful precedents: a second micro domain for the SEI shell with custom geometry, submesh and spatial method; the arcsinh "eta-space" algebraic form for the interface potential; the `EntryPoint` packaging. Its sign convention is anodic-positive, the opposite of the NET repo and the same as SEI 2.
+- `thermodynamic-dfn`: essentially empty, ignored.
+
+**Findings to carry forward.**
+
+1. Thermodynamic functions (mixing function, activity, thermodynamic factor) are duplicated across files in both repos. They belong in one place, the constitutive layer.
+2. **Suspected bug in `fixed_sei`:** `Gamma_e` returns `1 + 2*kappa/max(1-2y, 1e-6)`, whereas SEI 2 Eq. 14 gives Γ\_e = 1 + 2κy/(1−2y); the factor y is missing. Verify against the paper before reusing anything.
+3. Numerics are fragile in both: clipping y to \[0.01, 0.99\], flooring Γ and the y(1−y) block, and boundary conditions that divide by surface diffusivity. Replace with a consistent strategy (see numerics section).
+4. Initial conditions are derived by hand. They should instead come from walking the equilibrium chain.
+5. The electrolyte potential in SEI 2 is the electrostatic one, while stock PyBaMM DFN uses the Newman/Li-reference convention. Validation against PyBaMM's DFN needs an explicit translation.
+6. **Bug in the NET repo:** the entropy term of `Gamma_electrode` has the wrong sign, +(ω−1)²/(ωD) where y·df/dy gives −(1−ω)²/(ωD). Its open-circuit fits use f only and are unaffected, but the particle diffusivities were fitted with that Γ. With the correct Γ the fitted Γ stays positive over the whole stoichiometry range.
+7. PyBaMM's simplifications break symbolic differentiation with respect to an expression such as c/c_max, silently dropping terms. Wrap the expression in `pybamm.NotConstant` first, as `from_ocp` does.
+8. No PyBaMM time integrator enforces variable bounds; see the numerics decision under open questions.
+
+## Goals and non-goals
+
+**Goals**
+
+- A declarative model-building layer: declare species per domain and phase; mass conservation is generated, not hand-written.
+- A constitutive layer that turns specific parameters (D, σ, t₊, κ, exchange current, tortuosity rules) into the fluxes and rates the balance laws need, and checks they are thermodynamically consistent.
+- Phase 1: the SEI 2 homogenised model, SEI-free, full cell, running in PyBaMM and reproducing a standard DFN in the dilute limit.
+- Leave every hook for the SEI shell open.
+
+**Non-goals for phase 1**
+
+- No SEI growth, no moving boundary, no parametrisation or fitting workflow (only compatibility with it).
+- No thermal, degradation or mechanics physics.
+- No decision yet on final home (standalone package vs. PyBaMM model zoo).
+
+## Design principles
+
+1. **Start from scratch, mine the old code.** The refactor needed is larger than a port; reuse ideas and numerics tricks, not files.
+2. **Species and phases are data.** A species lives in a phase and a domain; the generic balance ∂ₜ(ε c) + ∇·N = source is built from that declaration.
+3. **One transport-scale attribute per phase, plus a homogenisation rule.** Do not write separate micro and macro models. Balances of the first kind (microscale-scaled flux) stay microscale and give boundary conditions; balances of the second kind (macroscale-scaled flux) upscale to sources a·j and effective tensors.
+4. **Constitutive layer in between.** Fluxes are N = −M∇μ̄ underneath, but users supply D, σ, t₊, λ, κ; the layer derives mobilities and enforces the SEI 2 constraint (Eq. 10).
+5. **Tortuosity is general.** Effective tensors enter only through the constitutive layer, as a pluggable rule; the same tensor serves D, σ and S of the electrolyte while the solid conductivity is handled separately.
+6. **Dimensional equations, dimensionless groups as diagnostics** (Pe, St, Da).
+7. **Thermodynamics defined once.** Mixing functions f\_k and factors Γ\_k live in a single registry; `from_ocp` can build one from an OCP curve.
+8. **Numerics are explicit.** Singular limits (y→0,1; 1−2yₑ→0) are handled by a documented strategy, not by silent clipping.
+
+## Architecture: layers and their responsibilities
+
+1. **Geometry and scale.** Domains (electrodes, separator, particle, later SEI shell), their meshes, and the transport scale of each phase. Includes the secondary micro domain machinery (custom geometry, submesh, spatial method) proven in `fixed_sei`.
+2. **Species and phases.** Declarations: species, occupancy variables y\_k, electroneutral reductions (SEI 2 Table 1), phase membership. Generates generic conservation equations and stores them per domain.
+3. **Constitutive layer.**
+   - Thermodynamics: mixing functions, activities, Γ factors, `from_ocp`.
+   - Transport closures: D, σ, t₊, λ, κ to fluxes, with consistency checks.
+   - Effective-property rules: tortuosity, porosity, solid conductivity.
+   - Parameter derivation: dimensionless groups, derived constants.
+4. **Reactions and interfaces.** Stoichiometry, Butler–Volmer rates with U\_r from the thermodynamics (Table 2), species production (Eq. 26), interface constraints, boundary conditions from first-kind balances. The SEI reactions (int, ion, form) plug in here.
+5. **Assembly.** Electrode and separator submodels, cell boundary conditions, operating mode (current, voltage, power), PyBaMM `BaseModel` subclass, entry points for `models` and `parameter_sets`.
+
+Dependency runs strictly downward: assembly knows reactions, reactions know constitutive and species, nothing below knows the model above.
+
+## Conventions: signs, units, naming, dimensional form
+
+- **Sign:** as in the SEI 2 paper: anodic-positive, normal pointing from active material to electrolyte. This matches PyBaMM and `fixed_sei`; the NET repo is reduction-positive, so its fitted parameters and fitting code need a sign wrapper at the boundary, not inside the model.
+- **Potentials:** the electrolyte potential is the electrostatic one (SEI 2). Provide a documented translation to PyBaMM's Newman convention for validation.
+- **Units:** SI, concentrations in mol m⁻³, energies in J mol⁻¹.
+- **Naming:** keep NET parameter names where they exist (`delta_g_A`, `y_n0`, `c_max`, `kappa`, `t_plus`, `D_e`, `lambda_e`); new names follow the same style.
+- **Form:** dimensional equations; dimensionless groups computed as diagnostics only.
+- **Versions and licence:** PyBaMM 26.12 onwards; BSD-3. Repository `mmsg-warwick/homogenised-sei`.
+
+## Phase 1 scope
+
+- **Model:** SEI 2 closed system (G1)–(G11) with the SEI removed: active material and electrolyte only, one intercalation reaction per electrode, lattice-gas solid (D\_s = D⁰ y(1−y)) and the electrolyte f\_e = ln y − κ ln(1−2y).
+- **Cell:** full cell (negative electrode, separator, positive electrode). A reference or half cell is a subcase obtained by swapping an electrode for a boundary condition, not a separate model.
+- **Tortuosity:** general. Any rule (Bruggeman, user function, tensor) enters through the constitutive layer; nothing in the assembly assumes a power law.
+- **Solver:** IDAKLUSolver (CasadiSolver is deprecated in PyBaMM 26.12); DAE with algebraic potentials.
+- **Experiments:** constant current, constant voltage and rest steps through `pybamm.Experiment` are a requirement, not an extra. The model class therefore sits on `pybamm.lithium_ion.BaseModel`, as in `full_system_sei`.
+- **Outputs:** standard PyBaMM variable names where they exist, so plotting and comparison tools work.
+
+## SEI hooks that must exist in phase 1
+
+None of these is implemented in phase 1, but each needs a defined slot:
+
+- A third phase (SEI) with its own species (Li⁺, e⁻, vacancies) and occupancies.
+- A secondary micro domain on the particle surface for the shell (normal offset with a(s) and shape factors a₁, a\_V, a\_R), reusing the `fixed_sei` custom-geometry pattern.
+- Two interfaces per particle instead of one: active/SEI and SEI/electrolyte, each with its own reaction set and potential unknown.
+- Moving-boundary velocity w = V\_SEI R\_form (Eq. 24) and the electron-continuity condition (Eq. 20), plus leakage current j\_e⁻ (Eq. 22).
+- Lithium-budget bookkeeping (Remark 3.2) as a conservation diagnostic.
+- Arcsinh eta-space formulation for algebraic interface unknowns.
+
+**Design probe.** Before finishing the layering, write the SEI species and reactions as declarations on paper (or as stub classes that raise `NotImplementedError`) and check that nothing in layers 1–4 must change. If it does, fix the layering first.
+
+## Validation and tests
+
+- **Unit tests:** mixing functions and Γ against closed forms (including Γ\_e = 1 + 2κy/(1−2y)); Eq. 10 constraint holds for any parameter set; tortuosity rules return the right shapes. *Done.*
+- **Conservation:** total lithium conserved to solver tolerance with and without current. *Done for the SEI-free cell.* With the SEI the inventory also counts the mobile lithium in the layer and the lithium bound in the product, as in `full_system_sei`.
+- **Equilibrium:** initial potentials from the equilibrium chain give zero current at rest; a long rest keeps voltage flat. *Done for the SEI-free cell.*
+- **Against `full_system_sei` with the layer removed:** the SEI-free cell, given the same cell and the same property functions, matches `full_system_sei` run with its layer removed by its parameters (the setting of its own DFN-limit test). This is the main check of the SEI-free cell.
+- **Dilute limit:** the same run matches PyBaMM's DFN after the potential-convention translation, to the tolerance `full_system_sei` reaches (1e-4 V on a 1C discharge).
+- **Against `full_system_sei` with the SEI:** each piece of the SEI is checked against its output as it is added, and at the end the three figures of the paper are reproduced.
+- **Half cell:** recovered as a subcase and compared with the full cell for matching electrode behaviour.
+- **NET regression (deferred):** 1C discharge plus 2 h rest with the fitted LG M50 set from the NET repo, compared with `examples/LGM50_cell02.csv`. The fitted diffusivities came from the wrong Γ (finding 6), so this needs a refit before it can be a test.
+
+## Parametrisation compatibility
+
+Parametrisation is out of scope now but will be done on this library. So:
+
+- **The NET parameter names are the names of this library** (decided Dec 10, 2026): they describe the model more accurately than the DFN names. `full_system_sei` uses other names and PyBaMM's measured property functions; the translation between the two is written once, at the boundary, and is what the comparison tests use.
+- Fitted NET parameter sets load through the `parameter_sets` entry point (names preserved, sign wrapper if needed).
+- Every constitutive input is a plain PyBaMM parameter or function parameter, so a PSO or gradient fit can vary it without touching model code.
+- Measured property functions must be usable as they are: a conductivity σ(c), a salt diffusivity that already contains Γ_e, a particle diffusivity D(c) and an open-circuit potential (through `from_ocp`).
+- Model construction is cheap and deterministic so it can be called repeatedly inside a fitting loop.
+- Reference workflow to keep working: fit D\_n, D\_p, j0\_n, j0\_p to a 1C discharge plus 2 h rest (`examples/mwe_fit_parameters.ipynb`).
+
+## Steps
+
+**Done** (each committed on branch `package-skeleton-and-thermodynamics`):
+
+1. Package skeleton: hatchling, entry points, PyBaMM ≥ 26.12, Python 3.11–3.15.
+2. Constitutive thermodynamics: lattice gas, solvation mixture, Redlich–Kister, `from_ocp`.
+3. Species and phase declarations with generic conservation; bounded variables and bound events.
+4. Particle domain and the homogenisation rule.
+5. Transport closures and effective-property rules, with Eq. 10 built in.
+6. The SEI-free full cell: reactions, charge balances, arcsinh kinetics, equilibrium initial conditions, NET LG M50 parameter set.
+
+**Next steps**, in order, stopping for review after each:
+
+7. Experiments: move the full cell onto `pybamm.lithium_ion.BaseModel` and run constant-current, constant-voltage and rest steps.
+8. Measured property functions in the closures (σ(c), salt diffusivity with Γ_e inside, D_s(c), OCP through `from_ocp` with a reference electrolyte concentration), and "vs Li" outputs.
+9. A parameter set for the cell of `full_system_sei` in NET names, with the translation from its names; then the comparisons with `full_system_sei` (layer removed) and with PyBaMM's DFN.
+10. SEI design probe against `full_system_sei`: write the SEI phase, its three reactions and the shell as declarations and list what layers 1–4 need. Known already: a balance whose storage changes in time (moving shell, falling porosity), a shell domain with its metric, and a reaction term that is not a mixing function of a mobile species (the solvent activity in formation).
+11. The SEI, piece by piece, each checked against `full_system_sei`: fixed layer, then ion transfer and the potential drop, then formation and growth, then porosity and the lithium inventory.
+12. Reproduce the three figures of the paper, then make the swap.
+
+Read, do not copy, the reference code when stuck.
+
+## Open questions
+
+- **Decided:** PyBaMM 26.12 onwards, with whichever Python versions that release supports.
+- **Decided:** project-specific for now. Repository `homogenised-sei` in the `mmsg-warwick` organisation.
+- **Decided:** sign convention as in the SEI 2 paper (anodic-positive, normal from active material to electrolyte).
+- **Decided:** licence BSD-3.
+- **Decided:** the `Gamma_e` discrepancy in `fixed_sei` (lines 147–149, used at lines 457 and 478) is a bug. The correct form is the papers' Γ\_e = 1 + 2κy/(1−2y) (SEI 2 Eq. 14, SEI 1 Eq. 48), as in the NET repo. Do not reuse the `fixed_sei` version; add a unit test checking Γ = y·df/dy by automatic differentiation.
+- **Decided:** numerics for the y→0,1 and solvent-exhaustion singularities: bounded variables for now, declared with PyBaMM variable bounds, behind one interface in the constitutive layer so a change of variables can be added later if needed. **Checked:** no PyBaMM 26.12 time integrator enforces the bounds, so events stop the solve. They fire a margin inside the domain (1e-6 by default; stopping exactly on the bound failed in the solver for a third of the cases tried) and must also watch extrapolated surface values.
+- **Decided (Dec 10, 2026):** the route above; NET parameter names for the library; experiments are critical; IDAKLUSolver.
+
+## References
+
+- Manmi, Pohl, Landstorfer, Brosa Planella, *A Homogenised Model for SEI Growth in Porous Electrodes* (SEI 2).
+- Manmi, Pohl, Landstorfer, Brosa Planella, *A Homogenised Model for SEI Growth in Porous Electrodes: the Full System for Spherical Particles, its Parameters, and its Implementation in PyBaMM* (working title; `docs/refs/full_system_sei/main.tex`).
+- Pohl et al., SEI 1 (planar OCV model with generalised mixing functions).
+- `mmsg-warwick/parametrisation-NET`, branch `kawa_clean`.
+- `mmsg-warwick/fixed_sei`.
+- `full_system_sei` (paper repository: `main.tex` and `codes/`).
+- PyBaMM documentation (models, geometry, submesh, spatial methods, entry points).
