@@ -8,6 +8,26 @@ Growth in Porous Electrodes*.
 Phase 1 is the SEI-free full cell. The design and scope are in
 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
 
+```python
+import pybamm
+from homogenised_sei.assembly import FullCell
+
+solution = pybamm.Simulation(FullCell()).solve([0, 600])
+solution.plot()
+```
+
+## Examples
+
+The notebooks in [examples/](examples/) show each feature, with their outputs:
+
+| Notebook | What it shows |
+| --- | --- |
+| [01-mixing-functions](examples/01-mixing-functions.ipynb) | lattice gas, solvation mixture, Redlich-Kister, mixing functions from an open-circuit potential, adding your own |
+| [02-building-a-model](examples/02-building-a-model.ipynb) | species, phases, domains, transport closures, effective properties and a generated balance |
+| [03-full-cell](examples/03-full-cell.ipynb) | the SEI-free full cell, lithium conservation, kinetics, pluggable rules and mixing functions |
+| [04-experiments](examples/04-experiments.ipynb) | constant current, voltage and power steps, and rests |
+| [05-measured-properties-and-dfn](examples/05-measured-properties-and-dfn.ipynb) | measured property functions, the comparison with PyBaMM's DFN, potentials against lithium |
+
 ## Install
 
 ```bash
@@ -21,6 +41,7 @@ Requires Python 3.11 to 3.15 and PyBaMM 26.12 or later.
 ```bash
 uv run pytest        # tests
 uv run ruff check .  # lint
+uv run pytest --nbmake examples  # run the example notebooks
 ```
 
 ## Layout

@@ -13,7 +13,8 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
 - This library is built against it: full_system_sei is the specification and
   the test reference. When the library reproduces the paper's figures to a
   stated tolerance, the paper repository installs the library instead.
-- State: the SEI-free full cell is assembled (steps 1 to 6 of the brief).
+- State: the SEI-free full cell is assembled, runs experiments and takes
+  measured properties (steps 1 to 8 of the brief).
   Next are the items under "Next steps" in the brief.
 
 ## Read first
@@ -64,8 +65,11 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
 - uv sync            install
 - uv run pytest      tests
 - uv run ruff check . lint
+- uv run pytest --nbmake examples   run the example notebooks
 
 ## Working rules
 - Every new function in the constitutive layer gets a unit test.
 - Do not run long simulations without saying so first.
 - Ask before adding dependencies.
+- A new feature gets an example in a notebook under examples/, saved with
+  its outputs.

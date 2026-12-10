@@ -142,11 +142,13 @@ Parametrisation is out of scope now but will be done on this library. So:
 5. Transport closures and effective-property rules, with Eq. 10 built in.
 6. The SEI-free full cell: reactions, charge balances, arcsinh kinetics, equilibrium initial conditions, NET LG M50 parameter set.
 7. Experiments: the full cell sits on `pybamm.lithium_ion.BaseModel` and runs constant-current, constant-voltage, constant-power and rest steps.
+8. Measured properties: `FullCell(properties="measured")` takes σ(c), a salt diffusivity with Γ_e inside, D_s and open-circuit potentials under PyBaMM's names, for the whole cell or per component; the reaction Gibbs energy then comes from the open-circuit potential and the reference electrolyte concentration. Outputs against a lithium reference. With κ = 0 and Chen2020 it matches PyBaMM's DFN to 0.65 mV on the default mesh, a first-order difference in how the conductivity is averaged where the porosity jumps (0.16 mV on four times the points).
+
+Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
 **Next steps**, in order, stopping for review after each:
 
-8. Measured property functions in the closures (σ(c), salt diffusivity with Γ_e inside, D_s(c), OCP through `from_ocp` with a reference electrolyte concentration), and "vs Li" outputs.
-9. A parameter set for the cell of `full_system_sei` in NET names, with the translation from its names; then the comparisons with `full_system_sei` (layer removed) and with PyBaMM's DFN.
+9. A parameter set for the cell of `full_system_sei` in NET names, with the translation from its names; then the comparison with `full_system_sei` (layer removed). The comparison with PyBaMM's DFN is done in step 8.
 10. SEI design probe against `full_system_sei`: write the SEI phase, its three reactions and the shell as declarations and list what layers 1–4 need. Known already: a balance whose storage changes in time (moving shell, falling porosity), a shell domain with its metric, and a reaction term that is not a mixing function of a mobile species (the solvent activity in formation).
 11. The SEI, piece by piece, each checked against `full_system_sei`: fixed layer, then ion transfer and the potential drop, then formation and growth, then porosity and the lithium inventory.
 12. Reproduce the three figures of the paper, then make the swap.

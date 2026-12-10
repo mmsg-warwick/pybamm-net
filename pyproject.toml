@@ -35,7 +35,8 @@ FullCell = "homogenised_sei.assembly.full_cell:FullCell"
 LGM50_NET = "homogenised_sei.parameters.lgm50_net:get_parameter_values"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8", "ruff>=0.8", "nbmake>=1.5", {include-group = "docs"}]
+docs = ["matplotlib>=3.8", "ipykernel>=6", "nbclient>=0.10"]
 
 [tool.hatch]
 version.source = "vcs"
