@@ -1,0 +1,192 @@
+"""Transport closures: from specific parameters to fluxes and currents.
+
+Underneath, every flux is linear in the gradient of an electrochemical
+potential (SEI 2, Eq. 5). Users do not supply mobilities: they supply
+diffusivities, a charge mobility and a transference number, and the closures
+here derive what the balances need.
+
+The closures return expressions; nothing here knows about balances or models.
+Effective properties enter through ``efficiency``, the factor (or the tensor
+component) that a rule of :mod:`.effective` gives for the phase.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+import pybamm
+
+from .thermodynamics import F, MixingFunction, R
+
+
+@dataclass(frozen=True)
+class OnsagerCoefficients:
+    """Onsager coefficients of two mobile charged species (SEI 2, Eq. 9).
+
+    ``D11`` and ``D22`` are the self-diffusivities of species 1 (the lithium ion)
+    and 2 (the anion in the electrolyte, the electron in the SEI), and ``D12``
+    the cross-coefficient, all in m2.s-1.
+    """
+
+    D11: Any
+    D22: Any
+    D12: Any
+
+    @property
+    def _sum(self):
+        return self.D11 + self.D22 - 2 * self.D12
+
+    def molar_conductivity(self, T):
+        """Lambda [S.m2.mol-1], Eq. (9a)."""
+        return F**2 / (R * T) * self._sum
+
+    @property
+    def transference_number(self):
+        """t, Eq. (9a)."""
+        return (self.D11 - self.D12) / self._sum
+
+    @property
+    def chemical_diffusivity(self):
+        """D [m2.s-1], Eq. (9b)."""
+        return 2 * (self.D11 * self.D22 - self.D12**2) / self._sum
+
+    @property
+    def coupling(self):
+        """Diffusion-migration coupling S [A.m2.mol-1], Eq. (9b)."""
+        return F * (self.D11 - self.D22)
+
+    @property
+    def is_dissipative(self) -> bool:
+        """Whether the Onsager matrix is positive semi-definite, as the second
+        law requires. For numbers only."""
+        return bool(
+            self.D11 >= 0 and self.D22 >= 0 and self.D11 * self.D22 - self.D12**2 >= 0
+        )
+
+
+@dataclass(frozen=True)
+class TwoCarrierTransport:
+    """Transport in a phase with two mobile charged species on a neutral
+    background: the electrolyte and the SEI (SEI 2, Eqs. 9-11).
+
+        i = -S c_tot Gamma grad y - sigma grad phi,     sigma = c_tot y Lambda,
+        N = -D c_tot Gamma grad y + t i / F.
+
+    The molar conductivity is Lambda = F lambda, and the coupling S is not a
+    parameter: it follows from the constraint of Eq. (10),
+
+        S = (R T / F) (2 t - 1) Lambda,
+
+    which therefore holds for any parameter set.
+
+    Parameters
+    ----------
+    mixing
+        Mixing function of the phase.
+    c_tot
+        Total site concentration [mol.m-3].
+    D
+        Chemical diffusivity [m2.s-1].
+    lambda_
+        Charge mobility [m2.V-1.s-1] (``lambda_e`` in the electrolyte).
+    t_plus
+        Transference number of the lithium ion, constant.
+    T
+        Temperature [K].
+    """
+
+    mixing: MixingFunction
+    c_tot: Any
+    D: Any
+    lambda_: Any
+    t_plus: Any
+    T: Any = 298.15
+
+    @property
+    def molar_conductivity(self):
+        """Lambda = F lambda [S.m2.mol-1]."""
+        return F * self.lambda_
+
+    @property
+    def coupling(self):
+        """Diffusion-migration coupling S [A.m2.mol-1], from Eq. (10)."""
+        return R * self.T / F * (2 * self.t_plus - 1) * self.molar_conductivity
+
+    def conductivity(self, y, efficiency=1.0):
+        """sigma = c_tot y Lambda [S.m-1]."""
+        return efficiency * self.c_tot * y * self.molar_conductivity
+
+    def gradient_coefficient(self, y, efficiency=1.0):
+        """Coefficient K = D c_tot Gamma of -grad y in the molar flux
+        [mol.m-1.s-1]."""
+        return efficiency * self.D * self.c_tot * self.mixing.Gamma(y)
+
+    def current(self, y, phi, efficiency=1.0):
+        """Current density i [A.m-2], Eq. (11a)."""
+        diffusion = efficiency * self.coupling * self.c_tot * self.mixing.Gamma(y)
+        return -diffusion * pybamm.grad(y) - self.conductivity(
+            y, efficiency
+        ) * pybamm.grad(phi)
+
+    def drift(self, current):
+        """Part t i / F of the molar flux carried by the current, Eq. (11b)
+        [mol.m-2.s-1]."""
+        return self.t_plus / F * current
+
+    @property
+    def onsager(self) -> OnsagerCoefficients:
+        """The Onsager coefficients behind (D, lambda, t): Eq. (9) inverted."""
+        total = R * self.T / F**2 * self.molar_conductivity
+        D12 = self.D / 2 - self.t_plus * (1 - self.t_plus) * total
+        return OnsagerCoefficients(
+            D11=self.t_plus * total + D12,
+            D22=(1 - self.t_plus) * total + D12,
+            D12=D12,
+        )
+
+    @property
+    def is_dissipative(self) -> bool:
+        """Whether the parameters satisfy the second law. For numbers only.
+
+        With Eq. (10) built in, this holds if and only if D >= 0 and
+        lambda >= 0, whatever the transference number.
+        """
+        return self.onsager.is_dissipative
+
+
+@dataclass(frozen=True)
+class LatticeDiffusion:
+    """Diffusion of intercalated lithium in the active material (SEI 2, Eq. 8a),
+
+        N = -c_max D0 y (1 - y) Gamma grad y.
+
+    The factor y (1 - y) is the mobility of a lattice gas: both an empty and a
+    full lattice hinder the motion of lithium.
+
+    Parameters
+    ----------
+    mixing
+        Mixing function of the active material.
+    c_max
+        Maximum concentration [mol.m-3].
+    D0
+        Reference diffusivity [m2.s-1].
+    """
+
+    mixing: MixingFunction
+    c_max: Any
+    D0: Any
+
+    def diffusivity(self, y):
+        """Chemical diffusivity D0 y (1 - y) Gamma [m2.s-1]."""
+        return self.D0 * y * (1 - y) * self.mixing.Gamma(y)
+
+    def gradient_coefficient(self, y):
+        """Coefficient K = c_max D0 y (1 - y) Gamma of -grad y in the molar flux
+        [mol.m-1.s-1]."""
+        return self.c_max * self.diffusivity(y)
+
+
+def ohmic_current(conductivity, phi, efficiency=1.0):
+    """Current density i = -sigma grad phi of an electronic conductor [A.m-2]
+    (SEI 2, Eq. 8b)."""
+    return -efficiency * conductivity * pybamm.grad(phi)

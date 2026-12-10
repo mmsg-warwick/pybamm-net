@@ -14,13 +14,15 @@ from .homogenisation import SIDES, Exchange, homogenise
 class Balance:
     """Mass balance of the mobile species of a phase in one domain,
 
-        d/dt (eps c_ref y) + div N = source,    N = -K grad y,
+        d/dt (eps c_ref y) + div N = source,    N = -K grad y + N_drift,
 
-    with the occupancy y as unknown. The coefficient K comes from the layers
-    above; this class only knows the structure of the balance. The sources and
-    the boundary conditions are generated from the exchanges of the phase with
-    its interfaces, by the homogenisation rule, and from the fluxes through the
-    ends of the domain. A boundary without either is closed.
+    with the occupancy y as unknown. The coefficient K and the drift (the part
+    of the flux that is not along the gradient of y, such as migration) come
+    from the layers above; this class only knows the structure of the balance.
+
+    The sources and the boundary conditions are generated from the exchanges of
+    the phase with its interfaces, by the homogenisation rule, and from the
+    fluxes through the ends of the domain. A boundary without either is closed.
 
     A microscale balance is written per unit volume of its own phase, so the
     volume fraction does not enter it; it enters the amount per unit volume of
@@ -48,6 +50,13 @@ class Balance:
         the domain, for ends that are not interfaces of the phase.
     source
         Any other volumetric production [mol.m-3.s-1].
+    drift
+        Part of the flux that is not along the gradient of y [mol.m-2.s-1].
+    boundary_drifts
+        Outward normal component of the drift on the "left" and "right" ends
+        of the domain [mol.m-2.s-1]; zero where not given. It is needed only on
+        an end with a flux: there the drift carries part of the flux, and the
+        gradient of y the rest.
     """
 
     phase: Phase
@@ -59,6 +68,8 @@ class Balance:
     exchanges: tuple[Exchange, ...] = ()
     boundary_fluxes: dict = field(default_factory=dict)
     source: Any = 0.0
+    drift: Any = None
+    boundary_drifts: dict = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "exchanges", tuple(self.exchanges))
@@ -68,10 +79,11 @@ class Balance:
                 f"domain {self.domain.name!r} is {self.domain.scale.value}scale"
             )
             raise ValueError(msg)
-        unknown = set(self.boundary_fluxes) - set(SIDES)
-        if unknown:
-            msg = f"boundary_fluxes has keys {sorted(unknown)}; use {SIDES}"
-            raise ValueError(msg)
+        for name in ("boundary_fluxes", "boundary_drifts"):
+            unknown = set(getattr(self, name)) - set(SIDES)
+            if unknown:
+                msg = f"{name} has keys {sorted(unknown)}; use {SIDES}"
+                raise ValueError(msg)
         exchanged, through_interfaces = homogenise(self.phase, self.exchanges)
         twice = set(through_interfaces) & set(self.boundary_fluxes)
         if twice:
@@ -84,8 +96,9 @@ class Balance:
 
     @property
     def flux(self) -> pybamm.Symbol:
-        """Molar flux N = -K grad y [mol.m-2.s-1]."""
-        return -self.gradient_coefficient * pybamm.grad(self.occupancy)
+        """Molar flux N = -K grad y + N_drift [mol.m-2.s-1]."""
+        flux = -self.gradient_coefficient * pybamm.grad(self.occupancy)
+        return flux if self.drift is None else flux + self.drift
 
     @property
     def rhs(self) -> pybamm.Symbol:
@@ -99,7 +112,7 @@ class Balance:
     def boundary_conditions(self) -> dict[str, tuple]:
         """Boundary conditions on y, in PyBaMM form, that impose the fluxes.
 
-        N.n = J means dy/dn = -J / K. For this to hold in the discrete
+        N.n = J means dy/dn = -(J - N_drift.n) / K. For this to hold in the discrete
         equations, K has to be the value that the finite-volume scheme uses on
         the boundary: K extrapolated to it, and not K at the extrapolated
         occupancy. With the latter the flux that enters is not J when K depends
@@ -119,7 +132,8 @@ class Balance:
             # PyBaMM takes the derivative along the coordinate: the outward
             # normal is against it on the left.
             sign = 1 if side == "left" else -1
-            conditions[side] = (sign * outward_flux / K_boundary, "Neumann")
+            diffusive = outward_flux - self.boundary_drifts.get(side, 0.0)
+            conditions[side] = (sign * diffusive / K_boundary, "Neumann")
         return conditions
 
     @property

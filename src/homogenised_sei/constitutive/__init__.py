@@ -1,5 +1,6 @@
 """Layer 3: thermodynamics, transport closures and effective properties."""
 
+from .effective import bruggeman, tensor, tortuosity_factor
 from .thermodynamics import (
     LatticeGas,
     MixingFunction,
@@ -11,18 +12,31 @@ from .thermodynamics import (
     mixing_function,
     register,
 )
+from .transport import (
+    LatticeDiffusion,
+    OnsagerCoefficients,
+    TwoCarrierTransport,
+    ohmic_current,
+)
 from .variables import bound_events, occupancy
 
 __all__ = [
+    "LatticeDiffusion",
     "LatticeGas",
     "MixingFunction",
     "OCPMixingFunction",
+    "OnsagerCoefficients",
     "RedlichKister",
     "SolvationMixture",
+    "TwoCarrierTransport",
     "available_mixing_functions",
     "bound_events",
+    "bruggeman",
     "from_ocp",
     "mixing_function",
     "occupancy",
+    "ohmic_current",
     "register",
+    "tensor",
+    "tortuosity_factor",
 ]
