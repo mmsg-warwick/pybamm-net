@@ -18,8 +18,8 @@ T = 298.15
 
 
 def lattice_gas_ocp(y, beta=1.5, U0=0.2):
-    """OCP [V] whose mixing function is the lattice gas, written for PyBaMM."""
-    return U0 - R * T / F * (pybamm.log(y / (1 - y)) + beta * (2 * y - 1))
+    """OCP [V] whose mixing function is the lattice gas."""
+    return U0 - R * T / F * (np.log(y / (1 - y)) + beta * (2 * y - 1))
 
 
 # Nine Redlich-Kister coefficients of the size of the fitted NET positive electrode.
@@ -220,7 +220,7 @@ def test_from_ocp_recovers_the_lattice_gas():
     y = occupancies(mix)
     np.testing.assert_allclose(mix.f(y), exact.f(y), atol=1e-12)
     np.testing.assert_allclose(mix.Gamma(y), exact.Gamma(y), rtol=1e-12)
-    assert mix.U_ref.evaluate() == pytest.approx(0.2)
+    assert mix.U_ref == pytest.approx(0.2)
 
 
 def test_from_ocp_reference_occupancy():

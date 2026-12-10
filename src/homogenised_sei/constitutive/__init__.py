@@ -11,6 +11,7 @@ from .thermodynamics import (
     mixing_function,
     register,
 )
+from .variables import bound_events, occupancy
 
 __all__ = [
     "LatticeGas",
@@ -19,7 +20,9 @@ __all__ = [
     "RedlichKister",
     "SolvationMixture",
     "available_mixing_functions",
+    "bound_events",
     "from_ocp",
     "mixing_function",
+    "occupancy",
     "register",
 ]

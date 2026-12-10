@@ -9,8 +9,9 @@ with y_k the occupancy, f_k the dimensionless mixing function and Gamma_k the
 thermodynamic factor.
 
 Every function here accepts floats, NumPy arrays and PyBaMM symbols, and returns
-the same kind of object. Parameters such as ``beta`` and ``kappa`` may be numbers
-or PyBaMM parameters.
+the same kind of object: they are written with NumPy functions, which PyBaMM
+symbols accept. Parameters such as ``beta`` and ``kappa`` may be numbers or
+PyBaMM parameters.
 
 Nothing is clipped or floored. Each mixing function declares the open interval
 of occupancies on which it is defined (``domain``); keeping the unknowns inside
@@ -30,14 +31,6 @@ F = pybamm.constants.F.value
 R = pybamm.constants.R.value
 
 
-def _log(x):
-    return pybamm.log(x) if isinstance(x, pybamm.Symbol) else np.log(x)
-
-
-def _exp(x):
-    return pybamm.exp(x) if isinstance(x, pybamm.Symbol) else np.exp(x)
-
-
 class MixingFunction(ABC):
     """A mixing function f(y) and its thermodynamic factor Gamma(y) = y f'(y)."""
 
@@ -54,7 +47,7 @@ class MixingFunction(ABC):
 
     def activity(self, y):
         """Activity exp(f(y)), relative to the reference state g_k."""
-        return _exp(self.f(y))
+        return np.exp(self.f(y))
 
 
 _REGISTRY: dict[str, type[MixingFunction]] = {}
@@ -105,7 +98,7 @@ class LatticeGas(MixingFunction):
     beta: Any = 0.0
 
     def f(self, y):
-        return _log(y / (1 - y)) + self.beta * (2 * y - 1)
+        return np.log(y / (1 - y)) + self.beta * (2 * y - 1)
 
     def Gamma(self, y):
         return 1 / (1 - y) + 2 * self.beta * y
@@ -128,7 +121,7 @@ class SolvationMixture(MixingFunction):
     domain = (0.0, 0.5)
 
     def f(self, y):
-        return _log(y) - self.kappa * _log(1 - 2 * y)
+        return np.log(y) - self.kappa * np.log(1 - 2 * y)
 
     def Gamma(self, y):
         return 1 + 2 * self.kappa * y / (1 - 2 * y)
@@ -210,7 +203,7 @@ class RedlichKister(MixingFunction):
         h = _polynomial(self.A, u)
         dh = _polynomial(_derivative(self.A), u)
         s = self.omega + (1 - self.omega) * y
-        entropy = _log(y / s) - self.omega * _log(self.omega * (1 - y) / s)
+        entropy = np.log(y / s) - self.omega * np.log(self.omega * (1 - y) / s)
         return entropy + self.gamma * ((1 - 2 * y) * h + y * (1 - y) * dh)
 
     def Gamma(self, y):
@@ -239,22 +232,26 @@ class OCPMixingFunction(MixingFunction):
     domain: tuple[float, float] = (0.0, 1.0)
 
     @property
-    def U_ref(self) -> pybamm.Symbol:
-        """Open-circuit potential at the reference occupancy [V], as a symbol."""
-        return self.U(pybamm.Scalar(self.y_ref))
+    def U_ref(self):
+        """Open-circuit potential at the reference occupancy [V]."""
+        return self.U(self.y_ref)
 
     def f(self, y):
-        return -F / (R * self.T) * _on_numbers_or_symbols(self._f_volts, y)
+        return -F / (R * self.T) * (self.U(y) - self.U_ref)
 
     def Gamma(self, y):
-        return -F / (R * self.T) * y * _on_numbers_or_symbols(self._dUdy, y)
+        return -F / (R * self.T) * y * self._dUdy(y)
 
-    def _f_volts(self, y: pybamm.Symbol) -> pybamm.Symbol:
-        return self.U(y) - self.U_ref
-
-    def _dUdy(self, y: pybamm.Symbol) -> pybamm.Symbol:
+    def _dUdy(self, y):
         if self.dUdy is not None:
             return self.dUdy(y)
+        if not isinstance(y, pybamm.Symbol):
+            # Numbers: differentiate symbolically, then evaluate.
+            values = np.asarray(y, dtype=float)
+            state = pybamm.StateVector(slice(0, values.size))
+            dUdy = self._dUdy(state).evaluate(y=values.reshape(-1, 1))
+            dUdy = np.broadcast_to(np.asarray(dUdy, dtype=float).ravel(), values.size)
+            return dUdy.reshape(values.shape)[()]
         # y is usually an expression such as c / c_max. PyBaMM can differentiate
         # with respect to it only while it survives as a node of U(y), and the
         # simplifications would break it up (2 * (c / c_max) becomes
@@ -262,17 +259,6 @@ class OCPMixingFunction(MixingFunction):
         # keeps it whole; PyBaMM does the same for FunctionParameter derivatives.
         y = pybamm.NotConstant(y)
         return self.U(y).diff(y)
-
-
-def _on_numbers_or_symbols(function: Callable, y):
-    """Apply ``function``, which maps symbols to symbols, to numbers as well."""
-    if isinstance(y, pybamm.Symbol):
-        return function(y)
-    values = np.asarray(y, dtype=float)
-    state = pybamm.StateVector(slice(0, values.size))
-    out = function(state).evaluate(y=values.reshape(-1, 1))
-    out = np.broadcast_to(np.asarray(out, dtype=float).ravel(), values.size)
-    return out.reshape(values.shape)[()]
 
 
 def from_ocp(
@@ -301,9 +287,9 @@ def from_ocp(
     ----------
     U
         Open-circuit potential [V] as a function of occupancy, with U decreasing
-        where the material is stable. It must be written with PyBaMM-compatible
-        operations (arithmetic, ``pybamm.exp``, ``pybamm.tanh``, interpolants,
-        or a ``pybamm.FunctionParameter``), as in PyBaMM parameter sets.
+        where the material is stable. Written with NumPy functions it applies
+        to numbers and PyBaMM symbols alike; a ``pybamm.FunctionParameter``
+        applies to symbols only.
     T
         Temperature [K] at which U holds.
     y_ref
