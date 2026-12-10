@@ -5,6 +5,8 @@ import pytest
 from homogenised_sei.constitutive import (
     LatticeDiffusion,
     LatticeGas,
+    MeasuredDiffusion,
+    MeasuredTwoCarrierTransport,
     OnsagerCoefficients,
     SolvationMixture,
     TwoCarrierTransport,
@@ -153,6 +155,80 @@ def test_lattice_diffusion():
 def test_ohmic_current():
     phi = pybamm.Variable("phi", domain="negative electrode")
     assert ohmic_current(215.0, phi, 0.5) == -(0.5 * 215.0) * pybamm.grad(phi)
+
+
+# Concentration polarisation ------------------------------------------------------
+
+
+def measured_electrolyte(specific):
+    """The measured closure whose property functions are those of a specific
+    one."""
+    mixing, c_tot = specific.mixing, specific.c_tot
+    return MeasuredTwoCarrierTransport(
+        mixing,
+        c_tot,
+        conductivity_function=lambda c: F * specific.lambda_ * c,
+        diffusivity_function=lambda c: specific.D * mixing.Gamma(c / c_tot),
+        t_plus=specific.t_plus,
+        T=specific.T,
+    )
+
+
+@pytest.mark.parametrize("efficiency", [1.0, 0.3])
+def test_measured_two_carrier_reduces_to_the_specific_closure(efficiency):
+    specific = electrolyte()
+    measured = measured_electrolyte(specific)
+    y = np.linspace(0.01, 0.4, 9)
+    for name in ("conductivity", "gradient_coefficient", "diffusion_coefficient"):
+        np.testing.assert_allclose(
+            getattr(measured, name)(y, efficiency),
+            getattr(specific, name)(y, efficiency),
+            rtol=1e-13,
+        )
+    assert measured.drift(3.0) == pytest.approx(specific.drift(3.0))
+
+
+def test_measured_two_carrier_coefficients():
+    mixing = SolvationMixture(4.0)
+    closure = MeasuredTwoCarrierTransport(
+        mixing,
+        c_tot=1e4,
+        conductivity_function=lambda c: 1e-3 * c,
+        diffusivity_function=lambda c: 2e-10 + 1e-14 * c,
+        t_plus=0.3,
+        T=T,
+    )
+    y = 0.1
+    assert closure.conductivity(y, 0.5) == pytest.approx(0.5)
+    assert closure.gradient_coefficient(y, 0.5) == pytest.approx(0.5 * 2.1e-10 * 1e4)
+    expected = R * T / F * (2 * 0.3 - 1) * mixing.Gamma(y) * 0.5 / y
+    assert closure.diffusion_coefficient(y, 0.5) == pytest.approx(expected)
+
+
+def test_measured_two_carrier_current_expression():
+    domain = Domain("slab", "x")
+    y, phi = domain.variable("y"), domain.variable("phi")
+    closure = measured_electrolyte(electrolyte())
+    expected = -closure.diffusion_coefficient(y) * pybamm.grad(
+        y
+    ) - closure.conductivity(y) * pybamm.grad(phi)
+    assert closure.current(y, phi) == expected
+    assert closure.diffusion_current(y) == -closure.diffusion_coefficient(
+        y
+    ) * pybamm.grad(y)
+
+
+def test_measured_diffusion():
+    diffusion = MeasuredDiffusion(3e4, lambda y: 1e-14 * (1 + y))
+    y = np.array([0.2, 0.6])
+    np.testing.assert_allclose(diffusion.diffusivity(y), 1e-14 * (1 + y))
+    np.testing.assert_allclose(diffusion.gradient_coefficient(y), 3e-10 * (1 + y))
+    # the lattice closure is the measured one with D = D0 y (1 - y) Gamma
+    lattice = LatticeDiffusion(LatticeGas(1.5), 3e4, 1e-14)
+    same = MeasuredDiffusion(3e4, lattice.diffusivity)
+    np.testing.assert_allclose(
+        same.gradient_coefficient(y), lattice.gradient_coefficient(y)
+    )
 
 
 # Concentration polarisation ------------------------------------------------------

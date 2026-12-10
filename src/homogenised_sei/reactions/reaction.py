@@ -8,6 +8,31 @@ from ..constitutive.thermodynamics import F, R
 from ..species import Phase
 
 
+def gibbs_energy_from_ocp(U_ref, f_e_ref, T):
+    """Dimensionless Gibbs energy of an intercalation reaction whose active
+    material has the mixing function of :func:`from_ocp`.
+
+    An open-circuit potential U(y) is measured against lithium in an
+    electrolyte of some reference composition, where Eq. (18) reads
+    U = (R T / F) (-delta_g + f_e_ref - f_s(y)). With f_s from ``from_ocp``,
+    which vanishes at the stoichiometry where U = ``U_ref``,
+
+        delta_g = f_e_ref - F U_ref / (R T).
+
+    Parameters
+    ----------
+    U_ref
+        Open-circuit potential at the reference stoichiometry of the mixing
+        function [V]; its ``U_ref``.
+    f_e_ref
+        Mixing function of the electrolyte at the composition against which the
+        open-circuit potential was measured.
+    T
+        Temperature [K].
+    """
+    return f_e_ref - F * U_ref / (R * T)
+
+
 @dataclass(frozen=True)
 class Reaction:
     """A reaction on the interface between two phases, written in the reduction

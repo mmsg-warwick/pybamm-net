@@ -1,4 +1,5 @@
-"""Steps 6 and 7: the SEI-free full cell and experiments on it."""
+"""Steps 6 to 8: the SEI-free full cell, experiments on it, and measured
+properties."""
 
 import itertools
 
@@ -7,8 +8,14 @@ import pybamm
 import pytest
 
 from homogenised_sei.assembly import FullCell
-from homogenised_sei.constitutive import LatticeGas, tortuosity_factor
-from homogenised_sei.constitutive.thermodynamics import F
+from homogenised_sei.constitutive import (
+    LatticeDiffusion,
+    LatticeGas,
+    RedlichKister,
+    SolvationMixture,
+    tortuosity_factor,
+)
+from homogenised_sei.constitutive.thermodynamics import F, R
 from homogenised_sei.parameters.lgm50_net import get_parameter_values
 
 COARSE = {"x_n": 8, "x_s": 4, "x_p": 8, "r_n": 10, "r_p": 10}
@@ -337,3 +344,193 @@ def test_experiment_stops_at_a_bound_event():
         "event: Maximum positive particle surface stoichiometry"
     )
     assert len(steps) == 1
+
+
+# Measured properties and potentials against lithium ------------------------------
+
+DEFAULT = {"x_n": 20, "x_s": 10, "x_p": 20, "r_n": 20, "r_p": 20}
+
+
+def measured_values():
+    """The default parameter set with its specific properties rewritten as the
+    measured functions they amount to."""
+    values = pybamm.ParameterValues(get_parameter_values())
+    T = values["Reference temperature [K]"]
+    c_tot = values["Maximum electrolyte concentration [mol.m-3]"]
+    liquid = SolvationMixture(values["Electrolyte solvation number [-]"])
+    f_e_ref = liquid.f(
+        values["Reference electrolyte concentration for OCP [mol.m-3]"] / c_tot
+    )
+    mobility = values["Charge mobility in the electrolyte [m2.V-1.s-1]"]
+    D_e = values["Electrolyte reference diffusivity [m2.s-1]"]
+    new = {
+        "Electrolyte conductivity [S.m-1]": lambda c, T: F * mobility * c,
+        "Electrolyte diffusivity [m2.s-1]": lambda c, T: D_e * liquid.Gamma(c / c_tot),
+    }
+    for Name, n in (("Negative", 13), ("Positive", 9)):
+        solid = RedlichKister(
+            A=[values[f"{Name} electrode A{k} [-]"] for k in range(1, n + 1)],
+            gamma=values[f"{Name} enthalpy parameter [-]"],
+            omega=values[f"{Name} electrode omega [-]"],
+        )
+        delta_g = values[f"{Name} electrode dimensionless reaction Gibbs energy [-]"]
+        lattice = LatticeDiffusion(
+            solid,
+            values[f"Maximum concentration in {Name.lower()} electrode [mol.m-3]"],
+            values[f"{Name} particle reference diffusivity [m2.s-1]"],
+        )
+        new |= {
+            f"{Name} electrode OCP [V]": lambda y, s=solid, g=delta_g: (
+                R * T / F * (-g + f_e_ref - s.f(y))
+            ),
+            f"{Name} particle diffusivity [m2.s-1]": lambda y, T, d=lattice: (
+                d.diffusivity(y)
+            ),
+        }
+    values.update(new)
+    return values
+
+
+def test_properties_are_checked():
+    with pytest.raises(ValueError, match="properties"):
+        FullCell(properties="tabulated")
+    with pytest.raises(ValueError, match="properties"):
+        FullCell(properties={"separator": "measured"})
+
+
+@pytest.mark.parametrize(
+    "properties",
+    ["measured", {"electrolyte": "measured"}, {"positive": "measured"}],
+)
+def test_measured_properties_reproduce_the_specific_ones(discharge, properties):
+    simulation = pybamm.Simulation(
+        FullCell(properties=properties),
+        parameter_values=measured_values(),
+        var_pts=COARSE,
+        solver=pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10),
+    )
+    solution = simulation.solve([0, T_END], t_interp=discharge.t)
+    for name in (
+        "Voltage [V]",
+        "Electrolyte occupancy",
+        "Electrolyte electrostatic potential [V]",
+        "Negative particle stoichiometry",
+        "Positive particle stoichiometry",
+    ):
+        np.testing.assert_allclose(
+            solution[name].entries, discharge[name].entries, rtol=1e-6, atol=1e-8
+        )
+
+
+def test_potentials_against_lithium_at_rest(rest):
+    """At rest in the reference electrolyte, the potential against lithium is
+    the electrostatic one, and each electrode sits at its open-circuit
+    potential."""
+    np.testing.assert_allclose(
+        rest["Electrolyte potential [V]"].entries,
+        rest["Electrolyte electrostatic potential [V]"].entries,
+        atol=1e-9,
+    )
+    for name in ("Negative", "Positive"):
+        np.testing.assert_allclose(
+            rest[f"{name} electrode surface potential difference [V]"].entries,
+            rest[f"{name} electrode open-circuit potential [V]"].entries,
+            atol=1e-8,
+        )
+    ocv = (
+        rest["Positive electrode open-circuit potential [V]"].entries[-1]
+        - rest["Negative electrode open-circuit potential [V]"].entries[0]
+    )
+    np.testing.assert_allclose(ocv, rest["Voltage [V]"].entries, atol=1e-8)
+
+
+def test_open_circuit_potential_does_not_move_with_the_electrolyte(discharge):
+    """Against lithium in the reference electrolyte, the open-circuit potential
+    depends on the surface stoichiometry alone; the equilibrium potential of
+    the reaction also moves with the electrolyte around the particle."""
+    U = discharge["Positive electrode equilibrium potential [V]"].entries
+    ocp = discharge["Positive electrode open-circuit potential [V]"].entries
+    y_e = discharge["Electrolyte occupancy"].entries[-U.shape[0] :]
+    values = get_parameter_values()
+    liquid = SolvationMixture(values["Electrolyte solvation number [-]"])
+    y_ref = (
+        values["Reference electrolyte concentration for OCP [mol.m-3]"]
+        / values["Maximum electrolyte concentration [mol.m-3]"]
+    )
+    shift = R * values["Reference temperature [K]"] / F
+    np.testing.assert_allclose(
+        U - ocp, shift * (liquid.f(y_e) - liquid.f(y_ref)), atol=1e-10
+    )
+    assert np.abs(U - ocp).max() > 1e-3
+
+
+def dfn_pair(refinement=1):
+    """This model with measured properties and an ideal electrolyte, and
+    PyBaMM's DFN on the same finite volumes, for the cell of Chen et al.
+    (2020)."""
+    var_pts = DEFAULT | {k: n * refinement for k, n in DEFAULT.items() if "x" in k}
+    solver = pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10)
+    t = np.linspace(0, 1800, 7)
+
+    values = pybamm.ParameterValues("Chen2020")
+    values.update(
+        {
+            "Maximum electrolyte concentration [mol.m-3]": 16910.0,
+            "Electrolyte solvation number [-]": 0.0,
+            "Reference electrolyte concentration for OCP [mol.m-3]": 1000.0,
+        }
+    )
+    ours = pybamm.Simulation(
+        FullCell(properties="measured"),
+        parameter_values=values,
+        var_pts=var_pts,
+        solver=solver,
+    ).solve([0, t[-1]], t_interp=t)
+
+    dfn = pybamm.lithium_ion.DFN()
+    submeshes = dict(dfn.default_submesh_types)
+    methods = dict(dfn.default_spatial_methods)
+    for domain in submeshes:
+        if domain != "current collector":
+            submeshes[domain] = pybamm.Uniform1DSubMesh
+            methods[domain] = pybamm.FiniteVolume()
+    theirs = pybamm.Simulation(
+        dfn,
+        parameter_values=pybamm.ParameterValues("Chen2020"),
+        var_pts=var_pts,
+        submesh_types=submeshes,
+        spatial_methods=methods,
+        solver=solver,
+    ).solve([0, t[-1]], t_interp=t)
+    return ours, theirs
+
+
+@pytest.fixture(scope="module")
+def dfn():
+    return dfn_pair()
+
+
+def test_dfn_limit(dfn):
+    """With measured properties and no solvation, the model is the DFN. The two
+    average the conductivity differently where the porosity jumps, which leaves
+    a first-order difference in the potentials."""
+    ours, theirs = dfn
+    for name, tolerance in (
+        ("Voltage [V]", 1e-3),
+        ("Electrolyte potential [V]", 1e-3),
+        ("Negative electrode surface potential difference [V]", 5e-5),
+        ("Positive electrode open-circuit potential [V]", 5e-5),
+        ("Electrolyte concentration [mol.m-3]", 0.1),
+        ("Negative particle surface concentration [mol.m-3]", 2.0),
+        ("Positive particle surface concentration [mol.m-3]", 2.0),
+    ):
+        difference = np.abs(ours[name].entries - theirs[name].entries).max()
+        assert difference < tolerance, name
+
+
+def test_dfn_limit_converges_with_the_mesh(dfn):
+    def difference(pair):
+        ours, theirs = pair
+        return np.abs(ours["Voltage [V]"].entries - theirs["Voltage [V]"].entries).max()
+
+    assert difference(dfn_pair(refinement=2)) < 0.6 * difference(dfn)

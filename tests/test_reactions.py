@@ -2,8 +2,14 @@ import numpy as np
 import pybamm
 import pytest
 
+from homogenised_sei.constitutive import LatticeGas, SolvationMixture, from_ocp
 from homogenised_sei.constitutive.thermodynamics import F, R
-from homogenised_sei.reactions import Reaction, butler_volmer, overpotential
+from homogenised_sei.reactions import (
+    Reaction,
+    butler_volmer,
+    gibbs_energy_from_ocp,
+    overpotential,
+)
 from homogenised_sei.reactions.sei2 import INTERCALATION
 from homogenised_sei.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
 
@@ -111,3 +117,27 @@ def test_reaction_accepts_lists():
     assert reaction == Reaction(
         "r", (ELECTROLYTE,), (ACTIVE_MATERIAL,), (ACTIVE_MATERIAL, ELECTROLYTE)
     )
+
+
+def test_gibbs_energy_from_ocp_recovers_the_open_circuit_potential():
+    """An open-circuit potential made from a Gibbs energy and two mixing
+    functions gives them back: the equilibrium potential is the measured one in
+    the reference electrolyte, and moves with the electrolyte elsewhere."""
+    solid, liquid = LatticeGas(1.2), SolvationMixture(4.0)
+    delta_g, y_e_ref = -7.0, 0.06
+
+    def U(y):
+        return R * T / F * (-delta_g + liquid.f(y_e_ref) - solid.f(y))
+
+    mixing = from_ocp(U, T)
+    delta_g_ocp = gibbs_energy_from_ocp(mixing.U_ref, liquid.f(y_e_ref), T)
+    assert delta_g_ocp == pytest.approx(delta_g)  # the lattice gas has f(1/2) = 0
+
+    y = np.linspace(0.05, 0.95, 7)
+    for y_e in (y_e_ref, 0.02):
+        f = {ACTIVE_MATERIAL.name: mixing.f(y), ELECTROLYTE.name: liquid.f(y_e)}
+        np.testing.assert_allclose(
+            INTERCALATION.equilibrium_potential(delta_g_ocp, f, T),
+            U(y) + R * T / F * (liquid.f(y_e) - liquid.f(y_e_ref)),
+            rtol=1e-12,
+        )

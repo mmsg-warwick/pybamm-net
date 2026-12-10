@@ -14,6 +14,8 @@ from .thermodynamics import (
 )
 from .transport import (
     LatticeDiffusion,
+    MeasuredDiffusion,
+    MeasuredTwoCarrierTransport,
     OnsagerCoefficients,
     TwoCarrierTransport,
     ohmic_current,
@@ -23,6 +25,8 @@ from .variables import bound_events, occupancy
 __all__ = [
     "LatticeDiffusion",
     "LatticeGas",
+    "MeasuredDiffusion",
+    "MeasuredTwoCarrierTransport",
     "MixingFunction",
     "OCPMixingFunction",
     "OnsagerCoefficients",

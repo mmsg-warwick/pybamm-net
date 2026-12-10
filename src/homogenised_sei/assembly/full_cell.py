@@ -8,23 +8,30 @@ import pybamm
 
 from ..constitutive import (
     LatticeDiffusion,
+    MeasuredDiffusion,
+    MeasuredTwoCarrierTransport,
     MixingFunction,
+    OCPMixingFunction,
     RedlichKister,
     SolvationMixture,
     TwoCarrierTransport,
     bound_events,
     bruggeman,
+    from_ocp,
     occupancy,
 )
 from ..constitutive.effective import Rule
+from ..constitutive.thermodynamics import F, R
 from ..constitutive.variables import BOUND_MARGIN
 from ..geometry import Domain, sphere_specific_area
-from ..reactions import butler_volmer, overpotential
+from ..reactions import butler_volmer, gibbs_energy_from_ocp, overpotential
 from ..reactions.sei2 import INTERCALATION
 from ..species import Balance, ChargeBalance, Conservation, Exchange
 from ..species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE
 
 KINETICS = ("arcsinh", "explicit")
+PROPERTIES = ("specific", "measured")
+COMPONENTS = ("negative", "positive", "electrolyte")
 
 
 @dataclass(frozen=True)
@@ -35,6 +42,7 @@ class _Electrode:
     particle: Domain
     y_s: pybamm.Symbol
     phi_s: pybamm.Symbol
+    phi_e: pybamm.Symbol
     j: pybamm.Symbol
     specific_area: Any
     c_max: Any
@@ -59,11 +67,32 @@ class FullCell(pybamm.lithium_ion.BaseModel):
 
     Parameters
     ----------
+    properties
+        "specific" or "measured", for the whole cell or under "negative",
+        "positive" and "electrolyte" ("specific" where not given).
+
+        Specific properties are those of the theory: reference diffusivities
+        and a charge mobility, with the mixing functions giving the rest, and a
+        reaction Gibbs energy for each electrode.
+
+        Measured properties are the functions tabulated for a cell, under the
+        names of PyBaMM's parameter sets. For the electrolyte: "Electrolyte
+        conductivity [S.m-1]" and "Electrolyte diffusivity [m2.s-1]" as
+        functions of concentration and temperature, the diffusivity with the
+        thermodynamic factor inside. For an electrode: "... particle
+        diffusivity [m2.s-1]" as a function of stoichiometry and temperature,
+        and "... electrode OCP [V]" as a function of stoichiometry, from which
+        come its mixing function and its reaction Gibbs energy.
     mixing
-        Mixing functions under "negative", "positive" and "electrolyte"; those
-        not given are the defaults: Redlich-Kister with 13 and 9 terms for the
-        electrodes and the solvation mixture for the electrolyte, as in the
-        default parameter set.
+        Mixing functions under "negative", "positive" and "electrolyte". Those
+        not given are the defaults: the solvation mixture for the electrolyte;
+        for an electrode, Redlich-Kister with 13 (negative) or 9 (positive)
+        terms with specific properties, as in the default parameter set, and
+        the one of its open-circuit potential with measured properties. For any
+        electrode whose mixing function comes from :func:`from_ocp`, the
+        reaction Gibbs energy is taken from the open-circuit potential, which
+        holds against lithium in an electrolyte at "Reference electrolyte
+        concentration for OCP [mol.m-3]".
     electrolyte_efficiency
         Effective-property rules of the electrolyte under "negative electrode",
         "separator" and "positive electrode"; Bruggeman by default.
@@ -85,6 +114,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
 
     def __init__(
         self,
+        properties: str | Mapping[str, str] = "specific",
         mixing: Mapping[str, MixingFunction] | None = None,
         electrolyte_efficiency: Mapping[str, Rule] | None = None,
         solid_efficiency: Mapping[str, Rule] | None = None,
@@ -107,9 +137,27 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         self.kinetics = kinetics
         self.alpha = alpha
         self.bound_margin = bound_margin
+        if isinstance(properties, str):
+            properties = dict.fromkeys(COMPONENTS, properties)
+        self.properties = dict.fromkeys(COMPONENTS, "specific") | dict(properties)
+        for component, kind in self.properties.items():
+            if component not in COMPONENTS or kind not in PROPERTIES:
+                msg = (
+                    f"properties must be one of {PROPERTIES} for each of "
+                    f"{COMPONENTS}, got {component!r}: {kind!r}"
+                )
+                raise ValueError(msg)
+        self.T = pybamm.Parameter("Reference temperature [K]")
+        terms = {"negative": 13, "positive": 9}
         self.mixing = {
-            "negative": RedlichKister.from_parameters("Negative", 13),
-            "positive": RedlichKister.from_parameters("Positive", 9),
+            **{
+                name: (
+                    from_ocp(self._ocp(name), self.T)
+                    if self.properties[name] == "measured"
+                    else RedlichKister.from_parameters(name.capitalize(), n)
+                )
+                for name, n in terms.items()
+            },
             "electrolyte": SolvationMixture(
                 pybamm.Parameter("Electrolyte solvation number [-]")
             ),
@@ -134,7 +182,6 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             for name in ("negative", "positive")
         } | dict(solid_efficiency or {})
 
-        self.T = pybamm.Parameter("Reference temperature [K]")
         self.conservation = Conservation()
 
         # Domains: the electrolyte lives on the three of them taken as one
@@ -165,6 +212,12 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         c_tot = pybamm.Parameter("Maximum electrolyte concentration [mol.m-3]")
         y_e_init = (
             pybamm.Parameter("Initial concentration in electrolyte [mol.m-3]") / c_tot
+        )
+        # Composition of the electrolyte in which potentials against lithium,
+        # the open-circuit potentials among them, are measured
+        self.f_e_ref = mixing_e.f(
+            pybamm.Parameter("Reference electrolyte concentration for OCP [mol.m-3]")
+            / c_tot
         )
 
         # Electrodes. The initial potentials come from walking the equilibrium
@@ -206,14 +259,37 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 for d in self._macro
             )
         )
-        closure = TwoCarrierTransport(
-            mixing_e,
-            c_tot,
-            D=pybamm.Parameter("Electrolyte reference diffusivity [m2.s-1]"),
-            lambda_=pybamm.Parameter("Charge mobility in the electrolyte [m2.V-1.s-1]"),
-            t_plus=pybamm.Parameter("Cation transference number"),
-            T=self.T,
-        )
+        t_plus = pybamm.Parameter("Cation transference number")
+        if self.properties["electrolyte"] == "measured":
+
+            def measured(name):
+                return lambda c: pybamm.FunctionParameter(
+                    name,
+                    {
+                        "Electrolyte concentration [mol.m-3]": c,
+                        "Temperature [K]": self.T,
+                    },
+                )
+
+            closure = MeasuredTwoCarrierTransport(
+                mixing_e,
+                c_tot,
+                conductivity_function=measured("Electrolyte conductivity [S.m-1]"),
+                diffusivity_function=measured("Electrolyte diffusivity [m2.s-1]"),
+                t_plus=t_plus,
+                T=self.T,
+            )
+        else:
+            closure = TwoCarrierTransport(
+                mixing_e,
+                c_tot,
+                D=pybamm.Parameter("Electrolyte reference diffusivity [m2.s-1]"),
+                lambda_=pybamm.Parameter(
+                    "Charge mobility in the electrolyte [m2.V-1.s-1]"
+                ),
+                t_plus=t_plus,
+                T=self.T,
+            )
         j = self.cell.piecewise(negative.j, 0, positive.j)
         area = self.cell.piecewise(negative.specific_area, 0, positive.specific_area)
         i_e = closure.current(y_e, phi_e, efficiency)
@@ -267,6 +343,22 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             ),
         ]
 
+        # Potentials against a lithium reference in the electrolyte, as measured
+        # and as in PyBaMM's models
+        def shift(y):
+            return R * self.T / F * (mixing_e.f(y) - self.f_e_ref)
+
+        phi_e_li = phi_e + shift(y_e)
+        for electrode, y in ((negative, y_e_n), (positive, y_e_p)):
+            Name = electrode.domain.name.capitalize()
+            difference = electrode.phi_s - electrode.phi_e - shift(y)
+            self.variables.update(
+                {
+                    f"{Name} surface potential difference [V]": difference,
+                    f"{Name} open-circuit potential [V]": electrode.U - shift(y),
+                }
+            )
+
         lithium_s = self.conservation.total(ACTIVE_MATERIAL) * self.area
         lithium_e = self.conservation.total(ELECTROLYTE) * self.area
         self.variables.update(
@@ -279,6 +371,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 y_e.name: y_e,
                 "Electrolyte concentration [mol.m-3]": c_tot * y_e,
                 phi_e.name: phi_e,
+                "Electrolyte potential [V]": phi_e_li,
                 "Electrolyte current density [A.m-2]": i_e,
                 "Interfacial current density [A.m-2]": j,
                 "Total lithium in particles [mol]": lithium_s,
@@ -319,14 +412,27 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             y_s = pybamm.Parameter(
                 f"Initial concentration in {name} electrode [mol.m-3]"
             ) / pybamm.Parameter(f"Maximum concentration in {name} electrode [mol.m-3]")
-        delta_g = pybamm.Parameter(
-            f"{Name} electrode dimensionless reaction Gibbs energy [-]"
-        )
+        mixing = self.mixing[name]
+        if isinstance(mixing, OCPMixingFunction):
+            delta_g = gibbs_energy_from_ocp(mixing.U_ref, self.f_e_ref, self.T)
+        else:
+            delta_g = pybamm.Parameter(
+                f"{Name} electrode dimensionless reaction Gibbs energy [-]"
+            )
         f = {
             ACTIVE_MATERIAL.name: self.mixing[name].f(y_s),
             ELECTROLYTE.name: self.mixing["electrolyte"].f(y_e),
         }
         return INTERCALATION.equilibrium_potential(delta_g, f, self.T)
+
+    @staticmethod
+    def _ocp(name: str):
+        """Measured open-circuit potential of an electrode [V] as a function of
+        stoichiometry."""
+        Name = name.capitalize()
+        return lambda y: pybamm.FunctionParameter(
+            f"{Name} electrode OCP [V]", {f"{Name} particle stoichiometry": y}
+        )
 
     def _electrode(
         self, name: str, domain: Domain, y_e, phi_e, phi_s_init, **boundaries
@@ -367,11 +473,20 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             j = butler_volmer(j0, eta, self.T, self.alpha)
 
         # Lithium in the particles
-        diffusion = LatticeDiffusion(
-            mixing,
-            c_max,
-            pybamm.Parameter(f"{Name} particle reference diffusivity [m2.s-1]"),
-        )
+        if self.properties[name] == "measured":
+            diffusion = MeasuredDiffusion(
+                c_max,
+                lambda y: pybamm.FunctionParameter(
+                    f"{Name} particle diffusivity [m2.s-1]",
+                    {f"{Name} particle stoichiometry": y, "Temperature [K]": self.T},
+                ),
+            )
+        else:
+            diffusion = LatticeDiffusion(
+                mixing,
+                c_max,
+                pybamm.Parameter(f"{Name} particle reference diffusivity [m2.s-1]"),
+            )
         self.conservation.add(
             Balance(
                 ACTIVE_MATERIAL,
@@ -433,7 +548,9 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 f"{Name} electrode reaction overpotential [V]": eta,
             }
         )
-        return _Electrode(domain, particle, y_s, phi_s, j, specific_area, c_max, U, eta)
+        return _Electrode(
+            domain, particle, y_s, phi_s, phi_e, j, specific_area, c_max, U, eta
+        )
 
     # Defaults, so that pybamm.Simulation(model) works ---------------------------
 

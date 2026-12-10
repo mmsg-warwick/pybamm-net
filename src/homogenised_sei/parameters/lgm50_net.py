@@ -98,6 +98,7 @@ def get_parameter_values():
         **{f"Positive electrode A{k} [-]": A for k, A in enumerate(A_p, start=1)},
         # electrolyte
         "Initial concentration in electrolyte [mol.m-3]": 1000.0,
+        "Reference electrolyte concentration for OCP [mol.m-3]": 1000.0,
         "Maximum electrolyte concentration [mol.m-3]": 16910.0,
         "Electrolyte reference diffusivity [m2.s-1]": 1.15e-10,
         "Charge mobility in the electrolyte [m2.V-1.s-1]": 9.833e-9,
