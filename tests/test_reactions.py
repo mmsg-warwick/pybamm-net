@@ -10,7 +10,11 @@ from homogenised_sei.reactions import (
     gibbs_energy_from_ocp,
     overpotential,
 )
-from homogenised_sei.reactions.sei2 import INTERCALATION
+from homogenised_sei.reactions.sei2 import (
+    INTERCALATION,
+    ION_TRANSFER,
+    SEI_INTERCALATION,
+)
 from homogenised_sei.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
 
 T = 298.15
@@ -141,3 +145,43 @@ def test_gibbs_energy_from_ocp_recovers_the_open_circuit_potential():
             U(y) + R * T / F * (liquid.f(y_e) - liquid.f(y_e_ref)),
             rtol=1e-12,
         )
+
+
+# The reactions at the two faces of the SEI ---------------------------------------
+
+
+def test_sei_reactions_have_the_equilibrium_potentials_of_the_paper():
+    """full_system_sei, eq:equilibrium, with f_s = -F U_ocp / (R T)."""
+    f = {ACTIVE_MATERIAL.name: -1.3, ELECTROLYTE.name: -2.6, SEI.name: 0.4}
+    dg_int, dg_ion = 0.7, -3.0
+    assert SEI_INTERCALATION.equilibrium_potential(dg_int, f, T) == pytest.approx(
+        R * T / F * (-dg_int + f[SEI.name] - f[ACTIVE_MATERIAL.name])
+    )
+    assert ION_TRANSFER.equilibrium_potential(dg_ion, f, T) == pytest.approx(
+        R * T / F * (-dg_ion + f[ELECTROLYTE.name] - f[SEI.name])
+    )
+
+
+def test_sei_reactions_in_series_are_intercalation_without_sei():
+    """Across the two faces the SEI cancels: the potentials add up to that of
+    intercalation from the electrolyte, with the Gibbs energies added."""
+    f = {ACTIVE_MATERIAL.name: -1.3, ELECTROLYTE.name: -2.6, SEI.name: 0.4}
+    dg_int, dg_ion = 0.7, -3.0
+    in_series = SEI_INTERCALATION.equilibrium_potential(
+        dg_int, f, T
+    ) + ION_TRANSFER.equilibrium_potential(dg_ion, f, T)
+    assert in_series == pytest.approx(
+        INTERCALATION.equilibrium_potential(dg_int + dg_ion, f, T)
+    )
+
+
+def test_sei_reactions_move_lithium_through_the_layer():
+    """An anodic current takes lithium out of the particle, into the SEI at its
+    inner face, and out of the SEI into the electrolyte at its outer face."""
+    j = 2.0
+    assert SEI_INTERCALATION.outward_flux(ACTIVE_MATERIAL, j) == pytest.approx(j / F)
+    assert SEI_INTERCALATION.outward_flux(SEI, j) == pytest.approx(-j / F)
+    assert ION_TRANSFER.outward_flux(SEI, j) == pytest.approx(j / F)
+    assert ION_TRANSFER.outward_flux(ELECTROLYTE, j) == pytest.approx(-j / F)
+    assert SEI_INTERCALATION.outward_current(ACTIVE_MATERIAL, j) == j
+    assert ION_TRANSFER.outward_current(ELECTROLYTE, j) == -j
