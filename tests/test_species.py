@@ -4,6 +4,7 @@ import pytest
 from homogenised_sei.geometry import Domain, Scale, sphere_specific_area
 from homogenised_sei.species import (
     Balance,
+    ChargeBalance,
     Conservation,
     Exchange,
     Phase,
@@ -86,6 +87,40 @@ def test_particle_domain():
     }
     with pytest.raises(ValueError, match="must be microscale"):
         Domain("separator", parent=electrode)
+
+
+def test_union_domain():
+    parts = [Domain("negative electrode", "x_n"), Domain("separator", "x_s")]
+    union = Domain.union("cell", "x", *parts)
+    assert union.names == ["negative electrode", "separator"]
+    assert union.spatial_variable.domain == union.names
+    with pytest.raises(ValueError, match="is a union"):
+        union.geometry(0, 1)
+
+
+def test_variable_on_a_union_is_a_concatenation():
+    parts = [Domain("negative electrode", "x_n"), Domain("separator", "x_s")]
+    y = Domain.union("cell", "x", *parts).variable("occupancy", bounds=(0, 1))
+    assert y.name == "Occupancy"
+    assert y.domain == ["negative electrode", "separator"]
+    assert [child.name for child in y.children] == [
+        "Negative electrode occupancy",
+        "Separator occupancy",
+    ]
+    assert [child.domain for child in y.children] == [[n] for n in y.domain]
+    assert Domain("separator").variable("phi").domain == ["separator"]
+
+
+def test_piecewise_field_on_a_union():
+    parts = [Domain("negative electrode", "x_n"), Domain("separator", "x_s")]
+    union = Domain.union("cell", "x", *parts)
+    j = pybamm.Variable("j", domain="negative electrode")
+    field = union.piecewise(j, 0)
+    assert field.domain == union.names
+    assert field.children[0] == j
+    assert field.children[1] == pybamm.PrimaryBroadcast(0, "separator")
+    with pytest.raises(ValueError, match="Expected 2 values"):
+        union.piecewise(j)
 
 
 def test_sphere_specific_area():
@@ -239,3 +274,79 @@ def test_conservation_rejects_a_second_balance():
 def test_conservation_total_needs_a_balance():
     with pytest.raises(KeyError, match="No balance has been declared"):
         Conservation().total(SEI)
+
+
+# Charge balances ----------------------------------------------------------------
+
+ELECTRODE = Domain("negative electrode", "x_n")
+
+
+def charge_balance(phase=ACTIVE_MATERIAL, domain=ELECTRODE, **kwargs):
+    phi = pybamm.Variable("phi", domains=domain.domains)
+    return ChargeBalance(phase, domain, phi, **({"conductivity": 5.0} | kwargs))
+
+
+def test_current_scale_of_the_phases():
+    # lithium stays in the particle, electrons cross the electrode
+    assert ACTIVE_MATERIAL.scale is Scale.MICRO
+    assert ACTIVE_MATERIAL.charge_scale is Scale.MACRO
+    assert ELECTROLYTE.charge_scale is Scale.MACRO
+    assert SEI.charge_scale is Scale.MICRO
+
+
+def test_charge_exchange_follows_the_current_scale():
+    exchanges = (Exchange(3.0, specific_area=100.0),)
+    assert homogenise(ACTIVE_MATERIAL, exchanges, charge=True) == (-300.0, {})
+    assert homogenise(ACTIVE_MATERIAL, exchanges) == (0, {"right": 3.0})
+
+
+def test_charge_balance_residual():
+    j = pybamm.Scalar(3.0)
+    b = charge_balance(exchanges=[Exchange(j, specific_area=100.0)])
+    assert b.current == -5.0 * pybamm.grad(b.potential)
+    # div i = -a j
+    assert b.algebraic == pybamm.div(b.current) - (0.0 - 100.0 * j)
+
+
+def test_charge_balance_drift():
+    drift = pybamm.PrimaryBroadcastToEdges(1.0, "negative electrode")
+    b = charge_balance(drift=drift)
+    assert b.current == -5.0 * pybamm.grad(b.potential) + drift
+
+
+def test_charge_balance_boundary_conditions():
+    i_app = pybamm.Scalar(20.0)
+    insulated = (pybamm.Scalar(0), "Neumann")
+    assert charge_balance().boundary_conditions == {
+        "left": insulated,
+        "right": insulated,
+    }
+    b = charge_balance(
+        boundary_potentials={"left": pybamm.Scalar(0)},
+        boundary_currents={"right": i_app},
+    )
+    # i = -sigma dphi/dx = i_app on the right
+    assert b.boundary_conditions == {
+        "left": (pybamm.Scalar(0), "Dirichlet"),
+        "right": (-i_app / 5.0, "Neumann"),
+    }
+
+
+def test_charge_balance_checks():
+    with pytest.raises(ValueError, match=r"current of phase .* is microscale"):
+        charge_balance(SEI)
+    with pytest.raises(ValueError, match="boundary_potentials has keys"):
+        charge_balance(boundary_potentials={"top": 0.0})
+    with pytest.raises(ValueError, match="more than one condition"):
+        charge_balance(
+            boundary_potentials={"left": 0.0}, boundary_currents={"left": 1.0}
+        )
+
+
+def test_conservation_stores_charge_balances():
+    conservation = Conservation()
+    b = conservation.add_charge(charge_balance())
+    assert conservation.algebraic == {b.potential: b.algebraic}
+    assert conservation.boundary_conditions == {b.potential: b.boundary_conditions}
+    with pytest.raises(ValueError, match="already has a charge balance"):
+        conservation.add_charge(charge_balance())

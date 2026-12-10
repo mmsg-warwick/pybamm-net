@@ -30,6 +30,14 @@ def test_entry_points(group):
         entries["not registered"]
 
 
+def test_registered_entry_points():
+    from homogenised_sei.assembly import FullCell
+    from homogenised_sei.parameters.lgm50_net import get_parameter_values
+
+    assert homogenised_sei.models["FullCell"] is FullCell
+    assert homogenised_sei.parameter_sets["LGM50_NET"] is get_parameter_values
+
+
 def _imported_layers(path: Path) -> set[str]:
     """Layers of this package imported by the module at ``path``."""
     package = ["homogenised_sei", *path.relative_to(SRC).parts[:-1]]

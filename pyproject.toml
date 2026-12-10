@@ -27,11 +27,12 @@ Homepage = "https://github.com/mmsg-warwick/homogenised-sei"
 "Bug Tracker" = "https://github.com/mmsg-warwick/homogenised-sei/issues"
 
 # Entry-point groups, read by homogenised_sei.models and
-# homogenised_sei.parameter_sets. Entries are added with the assembly layer, e.g.
-#   [project.entry-points."models"]
-#   Name = "homogenised_sei.assembly.module:Class"
-#   [project.entry-points."parameter_sets"]
-#   Name = "homogenised_sei.parameters.module:get_parameter_values"
+# homogenised_sei.parameter_sets.
+[project.entry-points."models"]
+FullCell = "homogenised_sei.assembly.full_cell:FullCell"
+
+[project.entry-points."parameter_sets"]
+LGM50_NET = "homogenised_sei.parameters.lgm50_net:get_parameter_values"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]

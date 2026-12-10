@@ -31,6 +31,11 @@ class Phase:
         no unknown of their own. Their charges must cancel that of ``mobile``.
     scale
         Scale on which the flux of the mobile species varies.
+    charge_scale
+        Scale on which the current density varies; that of the mobile species
+        unless given. The two differ in the active material, where lithium
+        diffuses within a particle but electrons are conducted across the
+        electrode.
     """
 
     name: str
@@ -38,8 +43,11 @@ class Phase:
     mobile: Species
     neutralised_by: tuple[Species, ...] = ()
     scale: Scale = Scale.MACRO
+    charge_scale: Scale | None = None
 
     def __post_init__(self):
+        if self.charge_scale is None:
+            object.__setattr__(self, "charge_scale", self.scale)
         object.__setattr__(self, "species", tuple(self.species))
         object.__setattr__(self, "neutralised_by", tuple(self.neutralised_by))
         names = [species.name for species in self.species]

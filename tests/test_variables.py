@@ -33,6 +33,10 @@ def test_bound_events_margin():
     lower, upper = bound_events("y", y, SolvationMixture(kappa=4.0), margin=0.01)
     assert lower.name == "Minimum y"
     assert upper.name == "Maximum y"
+    assert lower.expression == pybamm.min(y) - (0.0 + 0.01)
+    assert upper.expression == (0.5 - 0.01) - pybamm.max(y)
+    default, _ = bound_events("y", y, SolvationMixture(kappa=4.0))
+    assert default.expression == pybamm.min(y) - (0.0 + 1e-6)
     with pytest.raises(ValueError, match="margin must be in"):
         bound_events("y", y, SolvationMixture(kappa=4.0), margin=0.25)
 

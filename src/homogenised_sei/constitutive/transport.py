@@ -120,12 +120,15 @@ class TwoCarrierTransport:
         [mol.m-1.s-1]."""
         return efficiency * self.D * self.c_tot * self.mixing.Gamma(y)
 
+    def diffusion_current(self, y, efficiency=1.0):
+        """Part -S c_tot Gamma grad y of the current density [A.m-2]."""
+        coefficient = efficiency * self.coupling * self.c_tot * self.mixing.Gamma(y)
+        return -coefficient * pybamm.grad(y)
+
     def current(self, y, phi, efficiency=1.0):
         """Current density i [A.m-2], Eq. (11a)."""
-        diffusion = efficiency * self.coupling * self.c_tot * self.mixing.Gamma(y)
-        return -diffusion * pybamm.grad(y) - self.conductivity(
-            y, efficiency
-        ) * pybamm.grad(phi)
+        ohmic = self.conductivity(y, efficiency) * pybamm.grad(phi)
+        return self.diffusion_current(y, efficiency) - ohmic
 
     def drift(self, current):
         """Part t i / F of the molar flux carried by the current, Eq. (11b)

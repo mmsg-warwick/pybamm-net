@@ -46,17 +46,22 @@ class Exchange:
             raise ValueError(msg)
 
 
-def homogenise(phase: Phase, exchanges: tuple[Exchange, ...]) -> tuple[Any, dict]:
+def homogenise(
+    phase: Phase, exchanges: tuple[Exchange, ...], *, charge: bool = False
+) -> tuple[Any, dict]:
     """Apply the homogenisation rule to the exchanges of ``phase``.
 
     Returns the volumetric source [mol.m-3.s-1] and the outward fluxes through
     the boundaries of the domain [mol.m-2.s-1], keyed by side. One of the two
-    is empty, according to the scale of the phase.
+    is empty, according to the scale of the phase. With ``charge`` the
+    exchanges are current densities [A.m-2] and the scale is that of the
+    current of the phase.
     """
+    scale = phase.charge_scale if charge else phase.scale
     source = 0.0
     boundary_fluxes: dict[str, Any] = {}
     for exchange in exchanges:
-        if phase.scale is Scale.MICRO:
+        if scale is Scale.MICRO:
             boundary_fluxes[exchange.side] = (
                 boundary_fluxes.get(exchange.side, 0.0) + exchange.outward_flux
             )

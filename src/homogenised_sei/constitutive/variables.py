@@ -6,7 +6,8 @@ floors them. The strategy, for now, is bounded variables:
 
 * :func:`occupancy` declares the unknown with the domain of its mixing function
   as PyBaMM bounds;
-* :func:`bound_events` gives the events that stop a simulation at the bounds.
+* :func:`bound_events` gives the events that stop a simulation just inside the
+  bounds.
 
 Both are needed. In PyBaMM 26.12 no time integrator enforces variable bounds
 (checked for IDAKLUSolver, the solver of this library, and for the deprecated
@@ -15,6 +16,11 @@ freely. Bounds are used only to reject initial
 conditions outside them and, in CasadiAlgebraicSolver, as sign constraints on
 the algebraic states when the bound is zero. The events are what keeps the
 mixing functions from being evaluated outside their domain.
+
+Events have to watch every value at which a mixing function is evaluated. A
+value extrapolated to a boundary, such as the surface occupancy of a particle,
+can leave the domain while all the values inside are still within it, and needs
+events of its own.
 
 A change of variables, if it is ever needed, replaces these two functions and
 nothing else.
@@ -35,15 +41,26 @@ def occupancy(
     keyword arguments go to ``pybamm.Variable``.
     """
     if domain is not None:
-        kwargs["domains"] = domain.domains
+        return domain.variable(name, bounds=mixing.domain, **kwargs)
     return pybamm.Variable(name, bounds=mixing.domain, **kwargs)
 
 
+#: Default distance from the ends of the domain at which the events fire.
+BOUND_MARGIN = 1e-6
+
+
 def bound_events(
-    name: str, y: pybamm.Symbol, mixing: MixingFunction, margin: float = 0.0
+    name: str, y: pybamm.Symbol, mixing: MixingFunction, margin: float = BOUND_MARGIN
 ) -> list[pybamm.Event]:
     """Events that end a simulation when ``y`` comes within ``margin`` of the
-    ends of the domain of its mixing function."""
+    ends of the domain of its mixing function.
+
+    The margin has to be positive for the solver to reach the event: at the
+    end itself the mixing function is singular, and a full cell that tried to
+    stop exactly there failed in the solver in a third of the combinations of
+    mesh, tolerance and kinetics tried. With a margin of 1e-6 or more all of
+    them stopped at the event.
+    """
     lower, upper = mixing.domain
     if not 0 <= margin < (upper - lower) / 2:
         msg = f"margin must be in [0, {(upper - lower) / 2}), got {margin}"

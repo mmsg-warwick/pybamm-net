@@ -12,12 +12,14 @@ SOLVENT = Species("solvent")
 SEI_PRODUCT = Species("SEI product")
 
 #: Active material: the lattice charge is balanced by the electrons, and the
-#: intercalated lithium is neutral. Transport stays on the particle scale.
+#: intercalated lithium is neutral. Lithium diffuses on the particle scale,
+#: while the electrons are conducted across the electrode.
 ACTIVE_MATERIAL = Phase(
     "active material",
     species=(LATTICE, ELECTRON, INTERCALATED_LITHIUM),
     mobile=INTERCALATED_LITHIUM,
     scale=Scale.MICRO,
+    charge_scale=Scale.MACRO,
 )
 
 #: Electrolyte: y_Li+ = y_anion =: y_e.

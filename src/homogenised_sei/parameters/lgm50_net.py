@@ -1,0 +1,105 @@
+"""LG M50 parameters fitted to the non-equilibrium-thermodynamics model."""
+
+
+def get_parameter_values():
+    """
+    Parameters of the LG M50 cell (graphite | NMC811) for the SEI-free full
+    cell, with the values of the ``fullcell_fitted_NMC`` set of
+    mmsg-warwick/parametrisation-NET (branch ``kawa_clean``) and its names.
+
+    The geometry and the maximum concentrations are those of Chen et al. (2020).
+    The open-circuit potentials are Redlich-Kister fits, with 11 terms for the
+    negative electrode (A12 = A13 = 0) and 9 for the positive. The initial
+    stoichiometries are y_n0 = 0.96 and y_p0 = 0.1344, a cell at 4.21 V.
+
+    The particle diffusivities and the exchange-current densities are starting
+    points for a fit to a 1C discharge, not measured values.
+
+    One value differs from that set: the upper voltage cut-off is 4.4 V and not
+    4.2 V, because the cell starts at 4.21 V and the cut-off is an event here.
+    """
+    c_s_n_max = 29583.0
+    c_s_p_max = 51765.0
+    A_n = [
+        -23.162299605046353,
+        20.175717864869302,
+        -24.30496070141461,
+        36.18798013339264,
+        5.743474951076055,
+        -44.28548713867187,
+        -33.74734676317173,
+        59.81012657447605,
+        -15.486633970699474,
+        58.85223636203655,
+        -51.38144316416351,
+        0.0,
+        0.0,
+    ]
+    A_p = [
+        -0.7204392517791177,
+        0.24996541907305891,
+        0.04650810766122331,
+        0.28749656655182027,
+        -0.8696364878631258,
+        -0.4838312910412557,
+        0.7843559427218088,
+        1.1916443905801064,
+        -1.002114854679286,
+    ]
+    return {
+        "chemistry": "lithium_ion",
+        # cell
+        "Negative electrode thickness [m]": 85.2e-6,
+        "Separator thickness [m]": 12.0e-6,
+        "Positive electrode thickness [m]": 75.6e-6,
+        "Electrode height [m]": 0.065,
+        "Electrode width [m]": 1.58,
+        "Number of electrodes connected in parallel to make a cell": 1.0,
+        "Nominal cell capacity [A.h]": 5.0,
+        "Current function [A]": 5.0,
+        "Lower voltage cut-off [V]": 2.5,
+        "Upper voltage cut-off [V]": 4.4,
+        "Reference temperature [K]": 298.15,
+        # negative electrode
+        "Negative particle radius [m]": 5.86e-6,
+        "Negative electrode porosity": 0.25,
+        "Negative electrode active material volume fraction": 0.75,
+        "Negative electrode conductivity [S.m-1]": 215.0,
+        "Negative electrode Bruggeman coefficient (electrolyte)": 1.5,
+        "Negative electrode Bruggeman coefficient (electrode)": 1.5,
+        "Maximum concentration in negative electrode [mol.m-3]": c_s_n_max,
+        "Initial concentration in negative electrode [mol.m-3]": 0.96 * c_s_n_max,
+        "Negative particle reference diffusivity [m2.s-1]": 9.71e-15,
+        "Negative electrode exchange-current density [A.m-2]": 6.48,
+        "Negative electrode dimensionless reaction Gibbs energy [-]": -7.0356231776,
+        "Negative enthalpy parameter [-]": 0.2570044433,
+        "Negative electrode omega [-]": 0.3735462618,
+        **{f"Negative electrode A{k} [-]": A for k, A in enumerate(A_n, start=1)},
+        # separator
+        "Separator porosity": 0.47,
+        "Separator Bruggeman coefficient (electrolyte)": 1.5,
+        # positive electrode
+        "Positive particle radius [m]": 5.22e-6,
+        "Positive electrode porosity": 0.335,
+        "Positive electrode active material volume fraction": 0.665,
+        "Positive electrode conductivity [S.m-1]": 0.18,
+        "Positive electrode Bruggeman coefficient (electrolyte)": 1.5,
+        "Positive electrode Bruggeman coefficient (electrode)": 1.5,
+        "Maximum concentration in positive electrode [mol.m-3]": c_s_p_max,
+        "Initial concentration in positive electrode [mol.m-3]": 0.1344 * c_s_p_max,
+        "Positive particle reference diffusivity [m2.s-1]": 6.61e-17,
+        "Positive electrode exchange-current density [A.m-2]": 3.42,
+        "Positive electrode dimensionless reaction Gibbs energy [-]": (
+            -156.30771036835705
+        ),
+        "Positive enthalpy parameter [-]": 30.435885697311218,
+        "Positive electrode omega [-]": 0.1342135707941803,
+        **{f"Positive electrode A{k} [-]": A for k, A in enumerate(A_p, start=1)},
+        # electrolyte
+        "Initial concentration in electrolyte [mol.m-3]": 1000.0,
+        "Maximum electrolyte concentration [mol.m-3]": 16910.0,
+        "Electrolyte reference diffusivity [m2.s-1]": 1.15e-10,
+        "Charge mobility in the electrolyte [m2.V-1.s-1]": 9.833e-9,
+        "Cation transference number": 0.2594,
+        "Electrolyte solvation number [-]": 4.0,
+    }
