@@ -7,6 +7,7 @@ import numpy as np
 import pybamm
 import pytest
 
+import homogenised_sei
 from homogenised_sei.assembly import FullCell
 from homogenised_sei.constitutive import (
     LatticeDiffusion,
@@ -472,14 +473,7 @@ def dfn_pair(refinement=1):
     solver = pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10)
     t = np.linspace(0, 1800, 7)
 
-    values = pybamm.ParameterValues("Chen2020")
-    values.update(
-        {
-            "Maximum electrolyte concentration [mol.m-3]": 16910.0,
-            "Electrolyte solvation number [-]": 0.0,
-            "Reference electrolyte concentration for OCP [mol.m-3]": 1000.0,
-        }
-    )
+    values = pybamm.ParameterValues(homogenised_sei.parameter_sets["Chen2020_NET"]())
     ours = pybamm.Simulation(
         FullCell(properties="measured"),
         parameter_values=values,

@@ -14,7 +14,8 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
   the test reference. When the library reproduces the paper's figures to a
   stated tolerance, the paper repository installs the library instead.
 - State: the SEI-free full cell is assembled, runs experiments and takes
-  measured properties (steps 1 to 8 of the brief).
+  measured properties, and is checked against full_system_sei with its SEI
+  switched off (steps 1 to 9 of the brief).
   Next are the items under "Next steps" in the brief.
 
 ## Read first
