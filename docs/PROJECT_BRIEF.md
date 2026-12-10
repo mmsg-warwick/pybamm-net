@@ -141,10 +141,10 @@ Parametrisation is out of scope now but will be done on this library. So:
 4. Particle domain and the homogenisation rule.
 5. Transport closures and effective-property rules, with Eq. 10 built in.
 6. The SEI-free full cell: reactions, charge balances, arcsinh kinetics, equilibrium initial conditions, NET LG M50 parameter set.
+7. Experiments: the full cell sits on `pybamm.lithium_ion.BaseModel` and runs constant-current, constant-voltage, constant-power and rest steps.
 
 **Next steps**, in order, stopping for review after each:
 
-7. Experiments: move the full cell onto `pybamm.lithium_ion.BaseModel` and run constant-current, constant-voltage and rest steps.
 8. Measured property functions in the closures (σ(c), salt diffusivity with Γ_e inside, D_s(c), OCP through `from_ocp` with a reference electrolyte concentration), and "vs Li" outputs.
 9. A parameter set for the cell of `full_system_sei` in NET names, with the translation from its names; then the comparisons with `full_system_sei` (layer removed) and with PyBaMM's DFN.
 10. SEI design probe against `full_system_sei`: write the SEI phase, its three reactions and the shell as declarations and list what layers 1–4 need. Known already: a balance whose storage changes in time (moving shell, falling porosity), a shell domain with its metric, and a reaction term that is not a mixing function of a mobile species (the solvent activity in formation).

@@ -42,7 +42,7 @@ class _Electrode:
     eta: pybamm.Symbol
 
 
-class FullCell(pybamm.BaseModel):
+class FullCell(pybamm.lithium_ion.BaseModel):
     """Homogenised non-equilibrium-thermodynamics model of a full cell without
     SEI: negative electrode, separator and positive electrode, with one
     intercalation reaction in each electrode.
@@ -53,6 +53,9 @@ class FullCell(pybamm.BaseModel):
     the electrostatic one, not the potential against a lithium reference of
     PyBaMM's models. Current densities are anodic-positive, and a positive
     applied current discharges the cell.
+
+    The model can be driven by a current or by a ``pybamm.Experiment`` with
+    current, voltage, power and rest steps.
 
     Parameters
     ----------
@@ -90,7 +93,11 @@ class FullCell(pybamm.BaseModel):
         bound_margin: float = BOUND_MARGIN,
         name: str = "SEI-free full cell",
     ):
-        super().__init__(name)
+        # The lithium-ion base model is what lets pybamm.Experiment drive the cell
+        super().__init__(name=name)
+        # PyBaMM's electrode state-of-health solver reads open-circuit potential
+        # functions under the DFN names, which this model does not have
+        self.calc_esoh = False
         if kinetics not in KINETICS:
             msg = f"kinetics must be one of {KINETICS}, got {kinetics!r}"
             raise ValueError(msg)
@@ -266,8 +273,7 @@ class FullCell(pybamm.BaseModel):
             {
                 "Time [s]": pybamm.t,
                 "Time [h]": pybamm.t / 3600,
-                "Current [A]": current,
-                "Voltage [V]": voltage,
+                **self._circuit_variables(current, i_app, voltage),
                 "Discharge capacity [A.h]": Q,
                 "x [m]": self.cell.spatial_variable,
                 y_e.name: y_e,
@@ -280,6 +286,26 @@ class FullCell(pybamm.BaseModel):
                 "Total lithium [mol]": lithium_s + lithium_e,
             }
         )
+
+    @staticmethod
+    def _circuit_variables(current, i_app, voltage) -> dict:
+        """The cell-level variables that experiments read: their controls,
+        their terminations and their summaries."""
+        capacity = pybamm.Parameter("Nominal cell capacity [A.h]")
+        cells = pybamm.Parameter(
+            "Number of cells connected in series to make a battery"
+        )
+        return {
+            "Current [A]": current,
+            "Current variable [A]": current,
+            "Current density [A.m-2]": i_app,
+            "C-rate": current / capacity,
+            "Voltage [V]": voltage,
+            "Voltage expression [V]": voltage,
+            "Battery voltage [V]": voltage * cells,
+            "Power [W]": voltage * current,
+            "Resistance [Ohm]": voltage / current,
+        }
 
     @property
     def _macro(self) -> tuple[Domain, Domain, Domain]:

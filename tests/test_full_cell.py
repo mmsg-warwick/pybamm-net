@@ -1,4 +1,6 @@
-"""Step 6: the SEI-free full cell."""
+"""Steps 6 and 7: the SEI-free full cell and experiments on it."""
+
+import itertools
 
 import numpy as np
 import pybamm
@@ -235,3 +237,103 @@ def test_voltage_cut_off():
     solution = solve(t_end=3600, **{"Lower voltage cut-off [V]": 3.8})
     assert solution.termination == "event: Minimum voltage [V]"
     assert solution["Voltage [V]"].entries[-1] == pytest.approx(3.8, abs=1e-6)
+
+
+# Experiments --------------------------------------------------------------------
+
+STEPS = [
+    "Discharge at 1C for 5 minutes",
+    "Rest for 10 minutes",
+    "Charge at C/2 until 4.1 V",
+    "Hold at 4.1 V until C/20",
+    "Discharge at 5 W for 2 minutes",
+]
+
+
+def run_experiment(steps, model=None):
+    simulation = pybamm.Simulation(
+        model or FullCell(),
+        experiment=pybamm.Experiment(steps),
+        var_pts=COARSE,
+        solver=pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10),
+    )
+    solution = simulation.solve()
+    return solution, [step for cycle in solution.cycles for step in cycle.steps]
+
+
+@pytest.fixture(scope="module")
+def experiment():
+    return run_experiment(STEPS)
+
+
+def test_experiment_runs_every_step(experiment):
+    solution, steps = experiment
+    assert solution.termination == "final time"
+    assert len(steps) == len(STEPS)
+    durations = [step.t[-1] - step.t[0] for step in steps]
+    assert durations[0] == pytest.approx(300)
+    assert durations[1] == pytest.approx(600)
+    assert durations[4] == pytest.approx(120)
+
+
+def test_constant_current_and_rest_steps(experiment):
+    _, (discharge, rest, charge, _, _) = experiment
+    np.testing.assert_allclose(discharge["Current [A]"].entries, 5.0)
+    np.testing.assert_allclose(rest["Current [A]"].entries, 0.0, atol=1e-12)
+    np.testing.assert_allclose(charge["Current [A]"].entries, -2.5)
+    # the voltage relaxes upwards after a discharge
+    assert np.all(np.diff(rest["Voltage [V]"].entries) > 0)
+
+
+def test_charge_stops_at_the_voltage_and_the_hold_keeps_it(experiment):
+    _, (_, _, charge, hold, _) = experiment
+    assert "Voltage > 4.1 [V]" in charge.termination
+    assert charge["Voltage [V]"].entries[-1] == pytest.approx(4.1, abs=1e-6)
+    np.testing.assert_allclose(hold["Voltage [V]"].entries, 4.1, atol=1e-7)
+    # the current decays to the cut-off, C/20 of a 5 A.h cell
+    current = hold["Current [A]"].entries
+    assert "C-rate cut-off" in hold.termination
+    assert current[0] == pytest.approx(-2.5, rel=1e-3)
+    assert current[-1] == pytest.approx(-0.25, abs=1e-6)
+    assert np.all(np.diff(current) > 0)
+
+
+def test_constant_power_step(experiment):
+    _, (*_, power) = experiment
+    np.testing.assert_allclose(power["Power [W]"].entries, 5.0, rtol=1e-7)
+    np.testing.assert_allclose(
+        power["Voltage [V]"].entries * power["Current [A]"].entries, 5.0, rtol=1e-7
+    )
+
+
+def test_experiment_conserves_lithium_and_counts_charge(experiment):
+    solution, steps = experiment
+    total = solution["Total lithium [mol]"].entries
+    np.testing.assert_allclose(total, total[0], rtol=1e-12)
+    # the state carries over from one step to the next
+    in_particles = [s["Total lithium in particles [mol]"].entries for s in steps]
+    for before, after in itertools.pairwise(in_particles):
+        assert after[0] == pytest.approx(before[-1], rel=1e-12)
+    # the discharge capacity is the integral of the current
+    t, current = solution.t, solution["Current [A]"].entries
+    integral = np.sum(np.diff(t) * (current[1:] + current[:-1]) / 2) / 3600
+    capacity = solution["Discharge capacity [A.h]"].entries[-1]
+    assert capacity == pytest.approx(integral, rel=1e-3)
+
+
+def test_experiment_with_explicit_kinetics_agrees(experiment):
+    solution, _ = experiment
+    explicit, _ = run_experiment(STEPS, FullCell(kinetics="explicit"))
+    assert explicit.t[-1] == pytest.approx(solution.t[-1], rel=1e-5)
+    assert explicit["Voltage [V]"].entries[-1] == pytest.approx(
+        solution["Voltage [V]"].entries[-1], abs=1e-5
+    )
+
+
+def test_experiment_stops_at_a_bound_event():
+    # The positive surface fills up long before 2.5 V with the default parameters
+    solution, steps = run_experiment(["Discharge at 1C until 2.5 V", "Rest for 1 hour"])
+    assert solution.termination == (
+        "event: Maximum positive particle surface stoichiometry"
+    )
+    assert len(steps) == 1

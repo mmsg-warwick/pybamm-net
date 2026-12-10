@@ -55,6 +55,7 @@ def get_parameter_values():
         "Electrode height [m]": 0.065,
         "Electrode width [m]": 1.58,
         "Number of electrodes connected in parallel to make a cell": 1.0,
+        "Number of cells connected in series to make a battery": 1.0,
         "Nominal cell capacity [A.h]": 5.0,
         "Current function [A]": 5.0,
         "Lower voltage cut-off [V]": 2.5,
