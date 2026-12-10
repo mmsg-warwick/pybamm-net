@@ -1,0 +1,14 @@
+"""Composable thermodynamic DFN models on PyBaMM, ready for the SEI."""
+
+from importlib.metadata import version
+
+from .entry_point import EntryPoints
+
+__version__ = version("homogenised-sei")
+
+#: Models registered under the ``models`` entry-point group.
+models = EntryPoints("models")
+#: Parameter sets registered under the ``parameter_sets`` entry-point group.
+parameter_sets = EntryPoints("parameter_sets")
+
+__all__ = ["__version__", "models", "parameter_sets"]

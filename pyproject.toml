@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "homogenised-sei"
+description = "Composable thermodynamic DFN models on PyBaMM: the homogenised non-equilibrium-thermodynamics model of SEI growth in porous electrodes"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Ferran Brosa Planella" }]
+# PyBaMM 26.12 supports Python 3.11 to 3.15.
+requires-python = ">=3.11,<3.16"
+classifiers = [
+  "Development Status :: 1 - Planning",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Scientific/Engineering",
+]
+dynamic = ["version"]
+dependencies = ["pybamm>=26.12"]
+
+[project.urls]
+Homepage = "https://github.com/mmsg-warwick/homogenised-sei"
+"Bug Tracker" = "https://github.com/mmsg-warwick/homogenised-sei/issues"
+
+# Entry-point groups, read by homogenised_sei.models and
+# homogenised_sei.parameter_sets. Entries are added with the assembly layer, e.g.
+#   [project.entry-points."models"]
+#   Name = "homogenised_sei.assembly.module:Class"
+#   [project.entry-points."parameter_sets"]
+#   Name = "homogenised_sei.parameters.module:get_parameter_values"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.hatch]
+version.source = "vcs"
+version.fallback-version = "0.0.0"
+build.targets.wheel.packages = ["src/homogenised_sei"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+
+[tool.ruff]
+src = ["src"]
+line-length = 88
+extend-exclude = ["docs/refs"]
+
+[tool.ruff.lint]
+select = [
+  "E", "F", "W", # pycodestyle, pyflakes
+  "B",           # flake8-bugbear
+  "I",           # isort
+  "C4",          # flake8-comprehensions
+  "PT",          # flake8-pytest-style
+  "RUF",         # Ruff-specific
+  "SIM",         # flake8-simplify
+  "UP",          # pyupgrade
+  "NPY",         # NumPy-specific
+]
+ignore = [
+  "E741",   # ambiguous variable name: single-letter physics symbols
+  "RUF002", # ambiguous unicode in docstrings: Greek symbols are intended
+  "RUF003",
+]

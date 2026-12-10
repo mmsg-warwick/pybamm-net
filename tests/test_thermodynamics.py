@@ -1,0 +1,292 @@
+import numpy as np
+import pybamm
+import pytest
+
+from homogenised_sei.constitutive import (
+    LatticeGas,
+    MixingFunction,
+    RedlichKister,
+    SolvationMixture,
+    available_mixing_functions,
+    from_ocp,
+    mixing_function,
+    register,
+)
+from homogenised_sei.constitutive.thermodynamics import F, R
+
+T = 298.15
+
+
+def lattice_gas_ocp(y, beta=1.5, U0=0.2):
+    """OCP [V] whose mixing function is the lattice gas, written for PyBaMM."""
+    return U0 - R * T / F * (pybamm.log(y / (1 - y)) + beta * (2 * y - 1))
+
+
+# Nine Redlich-Kister coefficients of the size of the fitted NET positive electrode.
+RK_A9 = [-0.72, 0.25, 0.047, 0.29, -0.87, -0.48, 0.78, 1.19, -1.0]
+
+# Every mixing function of the module, to be checked against Gamma = y df/dy.
+MIXING_FUNCTIONS = {
+    "ideal lattice (SEI)": LatticeGas(),
+    "lattice gas, beta > 0": LatticeGas(beta=1.5),
+    "lattice gas, beta < 0": LatticeGas(beta=-3.0),
+    "dilute electrolyte": SolvationMixture(kappa=0.0),
+    "solvation, kappa = 4": SolvationMixture(kappa=4.0),
+    "from_ocp": from_ocp(lattice_gas_ocp, T),
+    "Redlich-Kister, no terms": RedlichKister(omega=0.4),
+    "Redlich-Kister, 1 term": RedlichKister(A=[0.7], gamma=2.0),
+    "Redlich-Kister, 2 terms": RedlichKister(A=[0.7, -0.3], gamma=2.0, omega=0.4),
+    "Redlich-Kister, 3 terms": RedlichKister(A=[0.7, -0.3, 0.5], omega=1.8),
+    "Redlich-Kister, 9 terms": RedlichKister(A=RK_A9, gamma=30.4, omega=0.134),
+}
+all_mixing_functions = pytest.mark.parametrize(
+    "mix", MIXING_FUNCTIONS.values(), ids=MIXING_FUNCTIONS.keys()
+)
+
+
+def occupancies(mix, n=41):
+    """Points strictly inside the domain, reaching close to both ends."""
+    lower, upper = mix.domain
+    return lower + (upper - lower) * np.linspace(1e-3, 1 - 1e-3, n)
+
+
+# Closed forms -------------------------------------------------------------------
+
+
+def test_lattice_gas_closed_form():
+    mix = LatticeGas(beta=1.5)
+    assert mix.f(0.2) == pytest.approx(np.log(0.25) - 0.9)
+    assert mix.Gamma(0.2) == pytest.approx(1.85)
+    assert mix.f(0.5) == 0
+    assert mix.domain == (0.0, 1.0)
+
+
+def test_ideal_lattice_is_sei_mixing_function():
+    # SEI 2, Eq. (13)
+    y = occupancies(LatticeGas())
+    np.testing.assert_allclose(LatticeGas().f(y), np.log(y / (1 - y)))
+    np.testing.assert_allclose(LatticeGas().Gamma(y), 1 + y / (1 - y))
+
+
+def test_solvation_closed_form():
+    # SEI 2, Eq. (14)
+    mix = SolvationMixture(kappa=4.0)
+    assert mix.f(0.1) == pytest.approx(np.log(0.1) - 4 * np.log(0.8))
+    assert mix.Gamma(0.1) == pytest.approx(2.0)
+    y = occupancies(mix)
+    np.testing.assert_allclose(mix.Gamma(y), 1 + 2 * 4.0 * y / (1 - 2 * y))
+    assert mix.domain == (0.0, 0.5)
+
+
+def test_solvation_Gamma_has_the_factor_y():
+    # fixed_sei has 1 + 2 kappa / (1 - 2 y), which is wrong.
+    assert SolvationMixture(kappa=4.0).Gamma(0.1) != pytest.approx(1 + 8 / 0.8)
+
+
+def test_dilute_limit():
+    mix = SolvationMixture(kappa=0.0)
+    y = occupancies(mix)
+    np.testing.assert_allclose(mix.f(y), np.log(y))
+    np.testing.assert_allclose(mix.Gamma(y), 1.0)
+
+
+def test_lattice_gas_stability_threshold():
+    y = occupancies(LatticeGas())
+    assert np.all(LatticeGas(beta=-1.99).Gamma(y) > 0)
+    assert np.any(LatticeGas(beta=-2.01).Gamma(y) < 0)
+
+
+# Gamma = y df/dy ----------------------------------------------------------------
+
+
+@all_mixing_functions
+def test_Gamma_is_y_dfdy_by_automatic_differentiation(mix):
+    y = occupancies(mix)
+    state = pybamm.StateVector(slice(0, y.size))
+    dfdy = mix.f(state).diff(state).evaluate(y=y.reshape(-1, 1)).ravel()
+    np.testing.assert_allclose(mix.Gamma(y), y * dfdy, rtol=1e-10)
+
+
+@all_mixing_functions
+def test_Gamma_is_y_dfdy_by_finite_differences(mix):
+    y = occupancies(mix)
+    h = 1e-6 * (mix.domain[1] - mix.domain[0])
+    dfdy = (mix.f(y + h) - mix.f(y - h)) / (2 * h)
+    np.testing.assert_allclose(mix.Gamma(y), y * dfdy, rtol=1e-5)
+
+
+# Numbers and PyBaMM symbols -----------------------------------------------------
+
+
+@all_mixing_functions
+@pytest.mark.parametrize("method", ["f", "Gamma", "activity"])
+def test_symbols_agree_with_numbers(mix, method):
+    y = occupancies(mix)
+    c_max = 3e4
+    # The occupancy as it appears in a model: an expression, not a leaf.
+    occupancy = pybamm.StateVector(slice(0, y.size)) / c_max
+    symbol = getattr(mix, method)(occupancy)
+    assert isinstance(symbol, pybamm.Symbol)
+    np.testing.assert_allclose(
+        symbol.evaluate(y=(c_max * y).reshape(-1, 1)).ravel(),
+        getattr(mix, method)(y),
+        rtol=1e-12,
+    )
+
+
+@all_mixing_functions
+def test_scalar_in_scalar_out(mix):
+    y = float(np.mean(mix.domain))
+    for value in (mix.f(y), mix.Gamma(y), mix.activity(y)):
+        assert np.ndim(value) == 0
+        assert np.isfinite(float(value))
+
+
+@all_mixing_functions
+def test_activity_is_exp_f(mix):
+    y = occupancies(mix)
+    np.testing.assert_allclose(mix.activity(y), np.exp(mix.f(y)))
+
+
+def test_parameters_may_be_pybamm_parameters():
+    kappa = pybamm.Parameter("Electrolyte solvation number [-]")
+    Gamma = SolvationMixture(kappa=kappa).Gamma(pybamm.Scalar(0.1))
+    values = pybamm.ParameterValues({"Electrolyte solvation number [-]": 4.0})
+    assert values.process_symbol(Gamma).evaluate() == pytest.approx(2.0)
+
+
+# Redlich-Kister -----------------------------------------------------------------
+
+
+def test_redlich_kister_closed_form():
+    # Two terms by hand: h = A1 + A2 u, h' = 2 A2, with u = 2 y - 1.
+    A1, A2, gamma, omega, y = 0.7, -0.3, 2.0, 0.4, 0.2
+    s = omega + (1 - omega) * y
+    entropy = np.log(y / s) - omega * np.log(omega * (1 - y) / s)
+    h = A1 + A2 * (2 * y - 1)
+    enthalpy = (1 - 2 * y) * h + y * (1 - y) * 2 * A2
+    mix = RedlichKister(A=[A1, A2], gamma=gamma, omega=omega)
+    assert mix.f(y) == pytest.approx(entropy + gamma * enthalpy)
+    assert mix.domain == (0.0, 1.0)
+
+
+@pytest.mark.parametrize("n_terms", [0, 1, 2, 5, 13])
+def test_redlich_kister_number_of_terms(n_terms):
+    mix = RedlichKister(A=np.linspace(-1, 1, n_terms))
+    assert mix.n_terms == n_terms
+    assert isinstance(mix.A, tuple)
+
+
+def test_redlich_kister_reduces_to_lattice_gas():
+    y = occupancies(LatticeGas())
+    mix = RedlichKister(A=[0.75], gamma=-2.0)
+    exact = LatticeGas(beta=1.5)
+    np.testing.assert_allclose(mix.f(y), exact.f(y), atol=1e-12)
+    np.testing.assert_allclose(mix.Gamma(y), exact.Gamma(y), rtol=1e-12)
+
+
+def test_redlich_kister_trailing_zeros_change_nothing():
+    y = occupancies(LatticeGas())
+    short = RedlichKister(A=[0.7, -0.3], gamma=2.0, omega=0.4)
+    padded = RedlichKister(A=[0.7, -0.3, 0.0, 0.0], gamma=2.0, omega=0.4)
+    np.testing.assert_allclose(padded.f(y), short.f(y), rtol=1e-14)
+    np.testing.assert_allclose(padded.Gamma(y), short.Gamma(y), rtol=1e-14)
+
+
+def test_redlich_kister_from_parameters():
+    mix = RedlichKister.from_parameters("Positive", 3)
+    assert mix.n_terms == 3
+    values = pybamm.ParameterValues(
+        {
+            "Positive enthalpy parameter [-]": 2.0,
+            "Positive electrode omega [-]": 0.4,
+            "Positive electrode A1 [-]": 0.7,
+            "Positive electrode A2 [-]": -0.3,
+            "Positive electrode A3 [-]": 0.5,
+        }
+    )
+    exact = RedlichKister(A=[0.7, -0.3, 0.5], gamma=2.0, omega=0.4)
+    for method in ("f", "Gamma"):
+        symbol = values.process_symbol(getattr(mix, method)(pybamm.Scalar(0.3)))
+        assert symbol.evaluate() == pytest.approx(getattr(exact, method)(0.3))
+
+
+# from_ocp -----------------------------------------------------------------------
+
+
+def test_from_ocp_recovers_the_lattice_gas():
+    mix = from_ocp(lattice_gas_ocp, T)
+    exact = LatticeGas(beta=1.5)
+    y = occupancies(mix)
+    np.testing.assert_allclose(mix.f(y), exact.f(y), atol=1e-12)
+    np.testing.assert_allclose(mix.Gamma(y), exact.Gamma(y), rtol=1e-12)
+    assert mix.U_ref.evaluate() == pytest.approx(0.2)
+
+
+def test_from_ocp_reference_occupancy():
+    mix = from_ocp(lattice_gas_ocp, T, y_ref=0.3)
+    exact = LatticeGas(beta=1.5)
+    assert mix.f(0.3) == pytest.approx(0.0, abs=1e-14)
+    y = occupancies(mix)
+    np.testing.assert_allclose(mix.f(y), exact.f(y) - exact.f(0.3), atol=1e-12)
+
+
+def test_from_ocp_with_explicit_derivative():
+    def dUdy(y):
+        return -R * T / F * (1 / (y * (1 - y)) + 3.0)
+
+    y = occupancies(LatticeGas())
+    np.testing.assert_allclose(
+        from_ocp(lattice_gas_ocp, T, dUdy=dUdy).Gamma(y), LatticeGas(1.5).Gamma(y)
+    )
+
+
+def test_from_ocp_linear_ocp():
+    # Constant derivative: the symbolic derivative does not depend on y.
+    mix = from_ocp(lambda y: 1.0 - 0.5 * y, T)
+    y = occupancies(mix)
+    Gamma = mix.Gamma(y)
+    assert Gamma.shape == y.shape
+    np.testing.assert_allclose(Gamma, 0.5 * F / (R * T) * y)
+
+
+def test_from_ocp_function_parameter():
+    def U(y):
+        return pybamm.FunctionParameter("Negative electrode OCP [V]", {"sto": y})
+
+    mix = from_ocp(U, T, domain=(0.01, 0.99))
+    assert mix.domain == (0.01, 0.99)
+    y = pybamm.StateVector(slice(0, 5)) / 3e4
+    values = pybamm.ParameterValues({"Negative electrode OCP [V]": lattice_gas_ocp})
+    sto = np.linspace(0.1, 0.9, 5)
+    for method in ("f", "Gamma"):
+        symbol = values.process_symbol(getattr(mix, method)(y))
+        np.testing.assert_allclose(
+            symbol.evaluate(y=(3e4 * sto).reshape(-1, 1)).ravel(),
+            getattr(LatticeGas(1.5), method)(sto),
+            rtol=1e-10,
+            atol=1e-12,
+        )
+
+
+# Registry -----------------------------------------------------------------------
+
+
+def test_registry():
+    assert {"lattice gas", "solvation", "Redlich-Kister"} <= set(
+        available_mixing_functions()
+    )
+    assert mixing_function("lattice gas", beta=1.5) == LatticeGas(beta=1.5)
+    assert mixing_function("solvation", kappa=4.0) == SolvationMixture(kappa=4.0)
+    with pytest.raises(KeyError, match="Unknown mixing function 'nope'"):
+        mixing_function("nope")
+
+
+def test_register_rejects_duplicates():
+    with pytest.raises(ValueError, match="already registered"):
+        register("lattice gas")(LatticeGas)
+
+
+def test_mixing_function_is_abstract():
+    with pytest.raises(TypeError):
+        MixingFunction()
