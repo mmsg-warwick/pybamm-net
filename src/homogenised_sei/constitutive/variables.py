@@ -32,10 +32,10 @@ def occupancy(
     """Occupancy unknown, bounded by the domain of its mixing function.
 
     ``domain`` is omitted for a variable without spatial dependence; other
-    keyword arguments (such as ``auxiliary_domains``) go to ``pybamm.Variable``.
+    keyword arguments go to ``pybamm.Variable``.
     """
     if domain is not None:
-        kwargs["domain"] = [domain.name]
+        kwargs["domains"] = domain.domains
     return pybamm.Variable(name, bounds=mixing.domain, **kwargs)
 
 

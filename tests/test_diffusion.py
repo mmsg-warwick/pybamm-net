@@ -18,7 +18,7 @@ TAU = L**2 / (np.pi**2 * D)  # decay time of the first cosine mode [s]
 
 
 def diffusion_model(kappa, n_points=80):
-    """Salt diffusing in a closed slab: N = -D c_tot Gamma(y) grad y."""
+    """Salt diffusing in a closed slab: K = D c_tot Gamma(y)."""
     domain = Domain("separator")
     mixing = SolvationMixture(kappa=kappa)
     y = occupancy("y", mixing, domain)
@@ -30,13 +30,9 @@ def diffusion_model(kappa, n_points=80):
             ELECTROLYTE,
             domain,
             y,
-            flux=-D * C_TOT * mixing.Gamma(y) * pybamm.grad(y),
+            gradient_coefficient=D * C_TOT * mixing.Gamma(y),
             site_concentration=C_TOT,
             volume_fraction=EPS,
-            boundary_conditions={
-                "left": (pybamm.Scalar(0), "Neumann"),
-                "right": (pybamm.Scalar(0), "Neumann"),
-            },
         )
     )
 
@@ -53,7 +49,9 @@ def diffusion_model(kappa, n_points=80):
 
     geometry = pybamm.Geometry(domain.geometry(0, L))
     mesh = pybamm.Mesh(
-        geometry, {domain.name: pybamm.Uniform1DSubMesh}, {domain.coordinate: n_points}
+        geometry,
+        {domain.name: pybamm.Uniform1DSubMesh},
+        {domain.spatial_variable: n_points},
     )
     pybamm.Discretisation(mesh, {domain.name: pybamm.FiniteVolume()}).process_model(
         model

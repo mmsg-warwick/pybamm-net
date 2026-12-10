@@ -20,13 +20,11 @@ def test_occupancy_takes_bounds_from_mixing_function():
     assert [bound.evaluate() for bound in y_s.bounds] == [0.0, 1.0]
 
 
-def test_occupancy_passes_keyword_arguments_on():
-    y = occupancy(
-        "y",
-        LatticeGas(),
-        Domain("negative particle", "r"),
-        auxiliary_domains={"secondary": "negative electrode"},
-    )
+def test_occupancy_in_a_particle_of_an_electrode():
+    electrode = Domain("negative electrode", "x_n")
+    particle = Domain.particle("negative particle", "r_n", parent=electrode)
+    y = occupancy("y", LatticeGas(), particle)
+    assert y.domain == ["negative particle"]
     assert y.domains["secondary"] == ["negative electrode"]
 
 
