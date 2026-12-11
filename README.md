@@ -28,6 +28,8 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [04-experiments](examples/04-experiments.ipynb) | constant current, voltage and power steps, and rests |
 | [05-measured-properties-and-dfn](examples/05-measured-properties-and-dfn.ipynb) | measured property functions, the comparison with PyBaMM's DFN, potentials against lithium |
 | [06-reactions](examples/06-reactions.ipynb) | declaring reactions over species, equilibrium potentials, the reactions of the SEI, one-sided kinetics |
+| [07-building-the-dfn](examples/07-building-the-dfn.ipynb) | the DFN-equivalent model assembled by hand from declarations, against `FullCell` and PyBaMM's DFN |
+| [08-a-layer-on-a-particle](examples/08-a-layer-on-a-particle.ipynb) | a shell on a particle: diffusion across it, a layer that grows, its potential solved as a field |
 
 ## Install
 

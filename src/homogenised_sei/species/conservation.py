@@ -5,7 +5,7 @@ from typing import Any
 
 import pybamm
 
-from ..geometry import Domain, Scale
+from ..geometry import Domain, Scale, Shell
 from .declarations import Phase
 from .homogenisation import SIDES, Exchange, homogenise
 
@@ -38,10 +38,17 @@ class Balance:
     The last term is what the phase gains in concentration by losing volume. No
     separate source is needed for it, and the amount eps c_ref y is conserved.
 
+    On a :class:`~homogenised_sei.geometry.Shell`, given in place of the domain,
+    the balance is written on the fixed coordinate of the shell, with its
+    metric and the motion of its grid. Everything is still given as on any
+    domain: K, the drift, the sources and the fluxes are the physical ones, and
+    a flux through a face is the flux relative to that face.
+
     Parameters
     ----------
     phase, domain
-        What is conserved, and where. Their scales must agree.
+        What is conserved, and where: a domain or a shell. Their scales must
+        agree.
     occupancy
         The unknown y = c / c_ref.
     gradient_coefficient
@@ -70,10 +77,14 @@ class Balance:
         of the domain [mol.m-2.s-1]; zero where not given. It is needed only on
         an end with a flux: there the drift carries part of the flux, and the
         gradient of y the rest.
+        Write it as the finite-volume scheme evaluates the drift there, with
+        its coefficient extrapolated to the end (pybamm.BoundaryValue of the
+        coefficient) and not the coefficient at the value of y on the end;
+        otherwise the flux through the end is not the one given.
     """
 
     phase: Phase
-    domain: Domain
+    domain: Domain | Shell
     occupancy: pybamm.Symbol
     gradient_coefficient: Any
     site_concentration: Any
@@ -87,6 +98,10 @@ class Balance:
 
     def __post_init__(self):
         object.__setattr__(self, "exchanges", tuple(self.exchanges))
+        shell = self.domain if isinstance(self.domain, Shell) else None
+        object.__setattr__(self, "shell", shell)
+        if shell is not None:
+            object.__setattr__(self, "domain", shell.domain)
         if self.phase.scale is not self.domain.scale:
             msg = (
                 f"Phase {self.phase.name!r} is {self.phase.scale.value}scale but "
@@ -120,15 +135,36 @@ class Balance:
     def flux(self) -> pybamm.Symbol:
         """Molar flux N = -K grad y + N_drift [mol.m-2.s-1]."""
         flux = -self.gradient_coefficient * pybamm.grad(self.occupancy)
+        if self.shell is not None:
+            flux = self.shell.per_thickness(flux)
         return flux if self.drift is None else flux + self.drift
 
     @property
     def rhs(self) -> pybamm.Symbol:
         """Right-hand side of dy/dt."""
+        if self.shell is not None:
+            return self._shell_rhs
         production = self.source + self._exchanged - pybamm.div(self.flux)
         if self._storage_rate is not None:
             production = production - self.occupancy * self._storage_rate
         return production / self._storage
+
+    @property
+    def _shell_rhs(self) -> pybamm.Symbol:
+        """d(w c)/dt = -d/dxi [a (N - xi dL/dt c)] + w S, solved for dy/dt."""
+        shell, y = self.shell, self.occupancy
+        through = self.flux * shell.area_ratio_edges
+        production = shell.weight * self.source - pybamm.div(through)
+        if shell.grows:
+            # what is stored crosses the grid, and the cells change volume
+            speed = shell.xi_edges * shell.on_edges(shell.thickness_rate)
+            carried = (speed * shell.area_ratio_edges) * (self.site_concentration * y)
+            production = (
+                production
+                + pybamm.div(carried)
+                - self.site_concentration * y * shell.weight_rate
+            )
+        return production / (shell.weight * self.site_concentration)
 
     @property
     def _storage(self):
@@ -148,8 +184,23 @@ class Balance:
     @property
     def boundary_conditions(self) -> dict[str, tuple]:
         """Boundary conditions on y, in PyBaMM form, that impose the fluxes."""
+        if self.shell is None:
+            return _flux_conditions(
+                self.gradient_coefficient, self._outward_fluxes, self.boundary_drifts
+            )
+        # A flux is given relative to its face. The outer face moves, so the
+        # physical flux there is that plus what the face sweeps up, also when
+        # the face is closed.
+        shell, fluxes = self.shell, dict(self._outward_fluxes)
+        if shell.grows:
+            at_face = pybamm.BoundaryValue(self.occupancy, "right")
+            swept = shell.thickness_rate * self.site_concentration * at_face
+            fluxes["right"] = fluxes.get("right", 0.0) + swept
         return _flux_conditions(
-            self.gradient_coefficient, self._outward_fluxes, self.boundary_drifts
+            self.gradient_coefficient,
+            fluxes,
+            self.boundary_drifts,
+            stretch=shell.thickness,
         )
 
     @property
@@ -157,6 +208,12 @@ class Balance:
         """Moles of the mobile species per unit volume of electrode [mol.m-3];
         for a microscale balance, with y averaged over the microscale domain."""
         y = self.occupancy
+        if self.shell is not None:
+            if self.shell.specific_area is None:
+                msg = "The shell needs a specific_area to give a density"
+                raise ValueError(msg)
+            stored = self.shell.integral(self.site_concentration * y)
+            return self.shell.specific_area * stored
         if self.phase.scale is Scale.MICRO:
             coordinate = self.domain.spatial_variable
             y = pybamm.Integral(y, coordinate) / pybamm.Integral(
@@ -178,8 +235,10 @@ class Balance:
         return pybamm.Integral(self.density, macro.spatial_variable)
 
 
-def _flux_conditions(coefficient, outward_fluxes, boundary_drifts) -> dict:
+def _flux_conditions(coefficient, outward_fluxes, boundary_drifts, stretch=1.0) -> dict:
     """Neumann conditions on u that impose N.n = J for N = -K grad u + N_drift.
+    On a coordinate stretched by ``stretch``, where the physical gradient is
+    that of the coordinate divided by it, the conditions are multiplied by it.
 
     N.n = J means du/dn = -(J - N_drift.n) / K. For this to hold in the
     discrete equations, K has to be the value that the finite-volume scheme
@@ -201,7 +260,8 @@ def _flux_conditions(coefficient, outward_fluxes, boundary_drifts) -> dict:
         # is against it on the left.
         sign = 1 if side == "left" else -1
         diffusive = outward_flux - boundary_drifts.get(side, 0.0)
-        conditions[side] = (sign * diffusive / boundary_coefficient, "Neumann")
+        gradient = sign * diffusive / boundary_coefficient
+        conditions[side] = (gradient * stretch, "Neumann")
     return conditions
 
 
@@ -219,8 +279,10 @@ class ChargeBalance:
     Parameters
     ----------
     phase, domain
-        Whose charge is conserved, and where. The scale of the current of the
-        phase must be that of the domain.
+        Whose charge is conserved, and where: a domain or a shell. The scale of
+        the current of the phase must be that of the domain. On a shell the
+        balance is d/dxi (a i) = w source, with the physical current density i;
+        the layer stores no charge, so the motion of its grid does not enter.
     potential
         The unknown phi [V].
     conductivity
@@ -242,7 +304,7 @@ class ChargeBalance:
     """
 
     phase: Phase
-    domain: Domain
+    domain: Domain | Shell
     potential: pybamm.Symbol
     conductivity: Any
     exchanges: tuple[Exchange, ...] = ()
@@ -253,6 +315,10 @@ class ChargeBalance:
 
     def __post_init__(self):
         object.__setattr__(self, "exchanges", tuple(self.exchanges))
+        shell = self.domain if isinstance(self.domain, Shell) else None
+        object.__setattr__(self, "shell", shell)
+        if shell is not None:
+            object.__setattr__(self, "domain", shell.domain)
         if self.phase.charge_scale is not self.domain.scale:
             msg = (
                 f"The current of phase {self.phase.name!r} is "
@@ -282,18 +348,26 @@ class ChargeBalance:
     def current(self) -> pybamm.Symbol:
         """Current density i = -sigma grad phi + i_drift [A.m-2]."""
         current = -self.conductivity * pybamm.grad(self.potential)
+        if self.shell is not None:
+            current = self.shell.per_thickness(current)
         return current if self.drift is None else current + self.drift
 
     @property
     def algebraic(self) -> pybamm.Symbol:
         """Residual div i - source of the equation for phi."""
+        if self.shell is not None:
+            through = self.current * self.shell.area_ratio_edges
+            return pybamm.div(through) - self.shell.weight * self._exchanged
         return pybamm.div(self.current) - self._exchanged
 
     @property
     def boundary_conditions(self) -> dict[str, tuple]:
         """Boundary conditions on phi, in PyBaMM form."""
         conditions = _flux_conditions(
-            self.conductivity, self._outward_currents, self.boundary_drifts
+            self.conductivity,
+            self._outward_currents,
+            self.boundary_drifts,
+            stretch=1.0 if self.shell is None else self.shell.thickness,
         )
         for side, value in self.boundary_potentials.items():
             conditions[side] = (value, "Dirichlet")
