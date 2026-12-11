@@ -18,6 +18,9 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   properties, and is checked against full_system_sei with its SEI off and on
   (steps 1 to 11 of the brief). The three figures of the paper are reproduced
   to the tolerances stated under step 12, with GrowthLimitedSEI as model B.
+  An electrode of FullCell can have an active material that changes phase
+  (Cahn-Hilliard particles, phase_separating="positive", parameter set
+  LFP_like_NET; step 14 of the brief, done before step 13).
   Next is the swap, under "Next steps" in the brief.
 
 ## Read first

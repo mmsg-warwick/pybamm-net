@@ -36,6 +36,7 @@ GrowthLimitedSEI = "pybamm_net.assembly.reduced:GrowthLimitedSEI"
 [project.entry-points."parameter_sets"]
 Chen2020_NET = "pybamm_net.parameters.chen2020_net:get_parameter_values"
 Chen2020_NET_SEI = "pybamm_net.parameters.chen2020_net_sei:get_parameter_values"
+LFP_like_NET = "pybamm_net.parameters.lfp_like_net:get_parameter_values"
 LGM50_NET = "pybamm_net.parameters.lgm50_net:get_parameter_values"
 
 [dependency-groups]

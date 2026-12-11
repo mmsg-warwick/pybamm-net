@@ -45,6 +45,14 @@ class MixingFunction(ABC):
     def Gamma(self, y):
         """Thermodynamic factor y df/dy."""
 
+    def g(self, y):
+        """Free energy of mixing per site, in units of R T: the function whose
+        derivative is f. Only the mixing functions that give it can be used
+        where the free energy itself is needed, as for a material that changes
+        phase."""
+        msg = f"{type(self).__name__} does not give its free energy of mixing"
+        raise NotImplementedError(msg)
+
     def activity(self, y):
         """Activity exp(f(y)), relative to the reference state g_k."""
         return np.exp(self.f(y))
@@ -99,15 +107,66 @@ class LatticeGas(MixingFunction):
 
     With ``beta = 0`` this is the ideal lattice of the SEI (SEI 2, Eq. 13). The
     mixture is stable (Gamma > 0 for all y) if and only if ``beta > -2``.
+
+    Below that critical value, :attr:`BETA_CRITICAL`, f is not monotone and the
+    material separates into two phases: the free energy of mixing,
+
+        g = y ln y + (1 - y) ln(1 - y) - beta y (1 - y),
+
+    has two wells. Between the two occupancies of :meth:`spinodal` a uniform
+    mixture is unstable; the two of :meth:`binodal` are the phases that coexist.
     """
 
     beta: Any = 0.0
+
+    #: Interaction parameter below which the lattice gas has a miscibility gap.
+    BETA_CRITICAL = -2.0
 
     def f(self, y):
         return np.log(y / (1 - y)) + self.beta * (2 * y - 1)
 
     def Gamma(self, y):
         return 1 / (1 - y) + 2 * self.beta * y
+
+    def g(self, y):
+        return y * np.log(y) + (1 - y) * np.log(1 - y) - self.beta * y * (1 - y)
+
+    def _require_gap(self):
+        if isinstance(self.beta, pybamm.Symbol):
+            msg = "The miscibility gap is given for a number beta, not a symbol"
+            raise TypeError(msg)
+        if not self.beta < self.BETA_CRITICAL:
+            msg = (
+                f"A lattice gas has a miscibility gap only for beta < "
+                f"{self.BETA_CRITICAL}, got {self.beta}"
+            )
+            raise ValueError(msg)
+
+    def spinodal(self) -> tuple[float, float]:
+        """The two occupancies between which a uniform mixture is unstable:
+        the roots of df/dy = 0, y (1 - y) = -1 / (2 beta). For a number
+        ``beta`` below the critical value."""
+        self._require_gap()
+        half_width = np.sqrt(1 + 2 / self.beta) / 2
+        return 0.5 - half_width, 0.5 + half_width
+
+    def binodal(self) -> tuple[float, float]:
+        """The occupancies of the two phases that coexist: those with a common
+        tangent to g. The lattice gas is symmetric about y = 1/2, so the
+        tangent is horizontal and they are the roots of f = 0 other than 1/2,
+        found here by bisection. For a number ``beta`` below the critical
+        value."""
+        self._require_gap()
+        # f < 0 as y -> 0 and f > 0 at the lower spinodal, where it peaks
+        low, high = 0.0, self.spinodal()[0]
+        for _ in range(200):
+            middle = (low + high) / 2
+            if self.f(middle) < 0:
+                low = middle
+            else:
+                high = middle
+        lower = (low + high) / 2
+        return lower, 1 - lower
 
 
 @register("solvation")
@@ -312,3 +371,74 @@ def from_ocp(
         Open interval of occupancies on which U is valid.
     """
     return OCPMixingFunction(U=U, T=T, y_ref=y_ref, dUdy=dUdy, domain=domain)
+
+
+@dataclass(frozen=True)
+class GradientEnergy:
+    """Free energy of a phase that pays for gradients of its occupancy, as a
+    material that separates into two phases does (Cahn and Hilliard),
+
+        G = c_ref R T int [g(y) + l^2 / 2 |grad y|^2] dV,
+
+    with g the free energy of mixing and l the gradient length [m]. The
+    chemical potential of the mobile species, in units of R T, is its
+    variational derivative,
+
+        mu = f(y) - l^2 div(grad y),
+
+    together with the natural condition that the gradient of y vanishes along
+    the normal on the boundary. With l = 0 it is the mixing function.
+
+    The gradient length sets the width of the interface between the two
+    phases; see :meth:`interface_width`.
+
+    Parameters
+    ----------
+    mixing
+        Mixing function of the phase.
+    length
+        Gradient length l [m].
+    """
+
+    mixing: MixingFunction
+    length: Any
+
+    def chemical_potential(self, y):
+        """mu = f(y) - l^2 div(grad y), in units of R T. An expression on the
+        domain of ``y``, which needs boundary conditions for y."""
+        return self.mixing.f(y) - self.length**2 * pybamm.div(pybamm.grad(y))
+
+    def free_energy_density(self, y):
+        """Free energy per site, in units of R T, as an expression whose
+        integral over the domain is that of g(y) + l^2 / 2 |grad y|^2:
+
+            g(y) - l^2 / 2 y div(grad y).
+
+        The two differ by a divergence, which integrates to nothing because
+        the gradient of y vanishes on the boundary. This form lives where y
+        does, and its sum over the finite volumes is the discrete energy that
+        the discrete equations dissipate."""
+        penalty = self.length**2 / 2 * y * pybamm.div(pybamm.grad(y))
+        return self.mixing.g(y) - penalty
+
+    def interface_width(self) -> float:
+        """Width [m] of a flat interface between the two coexisting phases at
+        equilibrium: the difference of their occupancies over the steepest
+        gradient of the profile between them.
+
+        The profile satisfies l^2 y'' = f(y) - mu_eq, whose first integral is
+        l^2 / 2 y'^2 = g(y) - g(y_a) - mu_eq (y - y_a), with y_a one of the
+        phases. For the symmetric lattice gas mu_eq = 0 and the gradient is
+        steepest at y = 1/2, so that
+
+            width = l (y_b - y_a) / sqrt(2 [g(1/2) - g(y_a)]).
+
+        A mesh has to resolve this length. For numbers and a lattice gas with
+        a miscibility gap only."""
+        mixing = self.mixing
+        if not isinstance(mixing, LatticeGas):
+            msg = "The interface width is given for a lattice gas only"
+            raise NotImplementedError(msg)
+        lower, upper = mixing.binodal()
+        barrier = mixing.g(0.5) - mixing.g(lower)
+        return float(self.length * (upper - lower) / np.sqrt(2 * barrier))

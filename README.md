@@ -7,8 +7,10 @@ Growth in Porous Electrodes*.
 
 There are two models of the cell: `FullCell`, without an SEI, and `FullCellWithSEI`,
 with a growing SEI on the negative particles. `GrowthLimitedSEI` is the reduced
-model B of one particle and its layer, a check on the second. The design and scope are in
-[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
+model B of one particle and its layer, a check on the second. An electrode of `FullCell`
+can have an active material that changes phase, as LiFePO4 does
+(`phase_separating="positive"`, with the example parameter set `LFP_like_NET`). The design
+and scope are in [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
 
 ```python
 import pybamm
@@ -37,6 +39,7 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [08-a-layer-on-a-particle](examples/08-a-layer-on-a-particle.ipynb) | a shell on a particle: diffusion across it, a layer that grows, its potential solved as a field, layers that grow out of the electrolyte and close the pore |
 | [09-a-cell-with-sei](examples/09-a-cell-with-sei.ipynb) | the full cell with a growing SEI: a discharge, storage, cycling, and the layer switched off |
 | [10-figures-of-the-paper](examples/10-figures-of-the-paper.ipynb) | the three figures of the paper: the limit of a DFN model, lithium over a month of daily use, a year of storage against the reduced model B |
+| [11-a-phase-separating-electrode](examples/11-a-phase-separating-electrode.ipynb) | an active material that changes phase: the miscibility gap and the gradient energy, a front moving through a particle, and an LFP-like cell against one that does not separate |
 
 ## Install
 

@@ -34,7 +34,9 @@ def gibbs_energy_from_ocp(U_ref, f_e_ref, T):
     return f_e_ref - F * U_ref / (R * T)
 
 
-def log_activities(phase: Phase, mixing: MixingFunction, y) -> dict[str, Any]:
+def log_activities(
+    phase: Phase, mixing: MixingFunction, y, chemical_potential=None
+) -> dict[str, Any]:
     """Logarithm of the activity of each species of ``phase`` at occupancy
     ``y``, under the name of the species: what a reaction needs to know about
     the phase.
@@ -43,9 +45,15 @@ def log_activities(phase: Phase, mixing: MixingFunction, y) -> dict[str, Any]:
     tied to it by electroneutrality, have the mixing function f(y). Any other
     has what the mixing function declares for it in ``species_log_activities``
     and zero otherwise: electrons in an active material, a solid product.
+
+    In a phase whose chemical potential is not its mixing function alone, as
+    in a material with a gradient energy, the species that share the occupancy
+    have that potential instead: give it as ``chemical_potential``, in units
+    of R T and at the interface. Where it is f(y), nothing changes.
     """
     declared = mixing.species_log_activities(y)
-    shared = {species.name: mixing.f(y) for species in phase.reduced}
+    of_shared = mixing.f(y) if chemical_potential is None else chemical_potential
+    shared = {species.name: of_shared for species in phase.reduced}
     return {species.name: 0.0 for species in phase.species} | declared | shared
 
 

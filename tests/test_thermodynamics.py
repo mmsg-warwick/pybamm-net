@@ -3,6 +3,7 @@ import pybamm
 import pytest
 
 from pybamm_net.constitutive import (
+    GradientEnergy,
     LatticeGas,
     MixingFunction,
     RedlichKister,
@@ -13,6 +14,7 @@ from pybamm_net.constitutive import (
     register,
 )
 from pybamm_net.constitutive.thermodynamics import F, R
+from pybamm_net.geometry import Domain
 
 T = 298.15
 
@@ -302,3 +304,162 @@ def test_species_log_activities():
     # the other mixing functions declare none
     assert LatticeGas(1.0).species_log_activities(y) == {}
     assert RedlichKister(A=[1.0]).species_log_activities(y) == {}
+
+
+# Free energy and the miscibility gap --------------------------------------------
+
+
+@pytest.mark.parametrize("beta", [0.0, 1.5, -3.0, -4.5])
+def test_free_energy_of_the_lattice_gas_integrates_f(beta):
+    mixing = LatticeGas(beta)
+    y, h = np.linspace(0.01, 0.99, 50), 1e-6
+    np.testing.assert_allclose(
+        (mixing.g(y + h) - mixing.g(y - h)) / (2 * h), mixing.f(y), atol=1e-7
+    )
+    # regular solution: entropy of the lattice and -beta y (1 - y)
+    assert mixing.g(0.5) == pytest.approx(-np.log(2) - beta / 4)
+    assert isinstance(mixing.g(pybamm.Variable("y")), pybamm.Symbol)
+
+
+def test_free_energy_is_not_given_by_every_mixing_function():
+    with pytest.raises(NotImplementedError, match="SolvationMixture does not give"):
+        SolvationMixture(4.0).g(0.1)
+
+
+@pytest.mark.parametrize("beta", [-2.5, -3.0, -4.5, -8.0])
+def test_spinodal_is_where_the_thermodynamic_factor_changes_sign(beta):
+    mixing = LatticeGas(beta)
+    lower, upper = mixing.spinodal()
+    assert 0 < lower < 0.5 < upper < 1
+    assert lower + upper == pytest.approx(1)
+    for y in (lower, upper):
+        assert mixing.Gamma(y) == pytest.approx(0, abs=1e-12)
+    assert mixing.Gamma((lower + upper) / 2) < 0 < mixing.Gamma(lower / 2)
+
+
+@pytest.mark.parametrize("beta", [-2.5, -3.0, -4.5, -8.0])
+def test_binodal_is_the_common_tangent(beta):
+    mixing = LatticeGas(beta)
+    lower, upper = mixing.binodal()
+    # outside the spinodal, where each phase is stable
+    assert 0 < lower < mixing.spinodal()[0]
+    assert mixing.spinodal()[1] < upper < 1
+    # same chemical potential ...
+    assert mixing.f(lower) == pytest.approx(mixing.f(upper), abs=1e-12)
+    # ... and same intercept of the tangent, g - f y: one line touches g twice
+    assert mixing.g(lower) - mixing.f(lower) * lower == pytest.approx(
+        mixing.g(upper) - mixing.f(upper) * upper, abs=1e-12
+    )
+    # the tangent lies below g everywhere between them
+    y = np.linspace(lower, upper, 101)[1:-1]
+    tangent = mixing.g(lower) + mixing.f(lower) * (y - lower)
+    assert np.all(mixing.g(y) > tangent)
+
+
+def test_binodal_closes_at_the_critical_interaction_parameter():
+    lower, upper = LatticeGas(-2.0001).binodal()
+    assert lower == pytest.approx(0.5, abs=0.01)
+    assert upper == pytest.approx(0.5, abs=0.01)
+    assert LatticeGas.BETA_CRITICAL == -2.0
+
+
+@pytest.mark.parametrize("beta", [-2.0, 0.0, 1.5])
+def test_no_miscibility_gap_above_the_critical_interaction_parameter(beta):
+    for method in ("spinodal", "binodal"):
+        with pytest.raises(ValueError, match="miscibility gap only for beta"):
+            getattr(LatticeGas(beta), method)()
+    with pytest.raises(TypeError, match="not a symbol"):
+        LatticeGas(pybamm.Parameter("beta")).binodal()
+
+
+# Gradient energy ----------------------------------------------------------------
+
+L_SLAB = 1e-7  # [m]
+
+
+def on_a_slab(expression, y_profile, n_points=200):
+    """Discretise ``expression`` in y on a slab with y = y_profile(x) and no
+    gradient at its ends; returns its values and the nodes."""
+    domain = Domain("separator")
+    y = pybamm.Variable("y", domain=domain.name)
+    model = pybamm.BaseModel()
+    model.rhs = {y: pybamm.Scalar(0) * y}
+    model.initial_conditions = {y: y_profile(domain.spatial_variable)}
+    model.boundary_conditions = {
+        y: {side: (pybamm.Scalar(0), "Neumann") for side in ("left", "right")}
+    }
+    model.variables = {"result": expression(y, domain), "y": y}
+    mesh = pybamm.Mesh(
+        pybamm.Geometry(domain.geometry(0, L_SLAB)),
+        {domain.name: pybamm.Uniform1DSubMesh},
+        {domain.spatial_variable: n_points},
+    )
+    pybamm.Discretisation(mesh, {domain.name: pybamm.FiniteVolume()}).process_model(
+        model
+    )
+    solution = pybamm.IDAKLUSolver().solve(model, [0, 1])
+    return solution["result"].entries[..., 0].ravel(), mesh[domain.name].nodes
+
+
+def test_gradient_energy_chemical_potential():
+    mixing, length = LatticeGas(-4.5), 4e-9
+    energy = GradientEnergy(mixing, length)
+    k = np.pi / L_SLAB
+
+    def profile(x):
+        return 0.5 + 0.3 * np.cos(k * x)
+
+    mu, x = on_a_slab(lambda y, _: energy.chemical_potential(y), profile)
+    y = profile(x)
+    # mu = f(y) - l^2 y'', with y'' = -k^2 (y - 1/2)
+    exact = mixing.f(y) + length**2 * k**2 * (y - 0.5)
+    np.testing.assert_allclose(mu, exact, atol=1e-6)
+
+
+def test_gradient_energy_without_length_is_the_mixing_function():
+    mixing = LatticeGas(-4.5)
+    y = pybamm.Variable("y", domain="separator")
+    assert GradientEnergy(mixing, 0.0).chemical_potential(y) == mixing.f(y)
+
+
+def test_gradient_energy_free_energy_integrates_the_gradient_term():
+    mixing, length = LatticeGas(-4.5), 5e-8
+    energy = GradientEnergy(mixing, length)
+    k = np.pi / L_SLAB
+
+    def profile(x):
+        return 0.5 + 0.3 * np.cos(k * x)
+
+    total, _ = on_a_slab(
+        lambda y, domain: pybamm.Integral(
+            energy.free_energy_density(y), domain.spatial_variable
+        ),
+        profile,
+    )
+    # int g + l^2 / 2 y'^2, with int y'^2 = (0.3 k)^2 L / 2
+    fine = np.linspace(0, L_SLAB, 20001)
+    g = mixing.g(profile(fine))
+    exact = (
+        np.sum((g[1:] + g[:-1]) / 2) * (fine[1] - fine[0])
+        + length**2 / 2 * (0.3 * k) ** 2 * L_SLAB / 2
+    )
+    assert total[0] == pytest.approx(exact, rel=1e-4)
+    # the gradient term is a good part of it: the check is not of g alone
+    assert length**2 / 2 * (0.3 * k) ** 2 * L_SLAB / 2 > 0.1 * abs(exact)
+
+
+def test_interface_width():
+    mixing = LatticeGas(-4.5)
+    width = GradientEnergy(mixing, 3e-9).interface_width()
+    lower, upper = mixing.binodal()
+    barrier = mixing.g(0.5) - mixing.g(lower)
+    assert width == pytest.approx(3e-9 * (upper - lower) / np.sqrt(2 * barrier))
+    # about the gradient length, and proportional to it
+    assert width == pytest.approx(3.107e-9, rel=1e-3)
+    assert GradientEnergy(mixing, 6e-9).interface_width() == pytest.approx(2 * width)
+    # wider as the gap closes
+    assert GradientEnergy(LatticeGas(-2.5), 3e-9).interface_width() > 2 * width
+    with pytest.raises(NotImplementedError, match="lattice gas only"):
+        GradientEnergy(SolvationMixture(4.0), 3e-9).interface_width()
+    with pytest.raises(ValueError, match="miscibility gap"):
+        GradientEnergy(LatticeGas(0.0), 3e-9).interface_width()

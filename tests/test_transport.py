@@ -5,6 +5,7 @@ import pytest
 from pybamm_net.constitutive import (
     LatticeDiffusion,
     LatticeGas,
+    LatticeMobility,
     MeasuredDiffusion,
     MeasuredTwoCarrierTransport,
     OnsagerCoefficients,
@@ -475,3 +476,39 @@ def test_diffusion_potential_gives_the_potential_drop():
     assert drop == pytest.approx(
         closure.diffusion_potential(0.2) - closure.diffusion_potential(0.6)
     )
+
+
+# Diffusion driven by a chemical potential ---------------------------------------
+
+
+def test_lattice_mobility():
+    closure = LatticeMobility(c_max=3e4, D0=1e-14)
+    assert closure.mobility(0.2) == pytest.approx(3e4 * 1e-14 * 0.2 * 0.8)
+    # both an empty and a full lattice stop the lithium
+    assert closure.mobility(0.0) == closure.mobility(1.0) == 0
+    y = pybamm.Variable("y")
+    assert closure.mobility(y) == 3e4 * 1e-14 * y * (1 - y)
+
+
+@pytest.mark.parametrize("beta", [0.0, 1.5, -4.5])
+def test_lattice_mobility_along_the_gradient_of_y(beta):
+    # M grad f = M f' grad y: the coefficient of grad y is M Gamma / y
+    mixing, closure = LatticeGas(beta), LatticeMobility(c_max=3e4, D0=1e-14)
+    y, h = np.linspace(0.05, 0.95, 19), 1e-6
+    slope = (mixing.f(y + h) - mixing.f(y - h)) / (2 * h)
+    np.testing.assert_allclose(
+        closure.gradient_coefficient(y, mixing), closure.mobility(y) * slope, rtol=1e-7
+    )
+    # an ideal lattice diffuses with D0, whatever its filling
+    ideal = closure.gradient_coefficient(y, LatticeGas())
+    np.testing.assert_allclose(ideal, 3e4 * 1e-14)
+    # backwards inside the spinodal
+    assert (closure.gradient_coefficient(0.5, mixing) < 0) == (beta < -2)
+
+
+def test_lattice_mobility_is_not_that_of_lattice_diffusion():
+    # LatticeDiffusion is -c_max D0 y^2 (1 - y) grad mu: a factor y apart
+    mixing, y = LatticeGas(1.5), 0.3
+    present = LatticeDiffusion(mixing, 3e4, 1e-14).gradient_coefficient(y)
+    new = LatticeMobility(3e4, 1e-14).gradient_coefficient(y, mixing)
+    assert present == pytest.approx(y * new)

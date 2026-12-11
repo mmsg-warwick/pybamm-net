@@ -1,15 +1,17 @@
 """The full cell: SEI 2, (G1)-(G11), without the SEI or with a growing one on
 the negative particles."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import pybamm
 
 from ..constitutive import (
+    GradientEnergy,
     LatticeDiffusion,
     LatticeGas,
+    LatticeMobility,
     MeasuredDiffusion,
     MeasuredTwoCarrierTransport,
     MixingFunction,
@@ -20,6 +22,7 @@ from ..constitutive import (
     bound_events,
     bruggeman,
     closure_event,
+    flat_boundary_value,
     from_ocp,
     occupancy,
 )
@@ -41,12 +44,20 @@ from ..reactions.sei2 import (
     ION_TRANSFER,
     SEI_INTERCALATION,
 )
-from ..species import Balance, ChargeBalance, Conservation, Deposit, Exchange
+from ..species import (
+    Balance,
+    ChargeBalance,
+    Conservation,
+    Deposit,
+    Exchange,
+    PotentialBalance,
+)
 from ..species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI, SEI_PRODUCT
 
 KINETICS = ("arcsinh", "explicit")
 PROPERTIES = ("specific", "measured")
 COMPONENTS = ("negative", "positive", "electrolyte")
+ELECTRODES = ("negative", "positive")
 
 
 @dataclass(frozen=True)
@@ -136,6 +147,24 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         Butler-Volmer explicitly, whatever ``kinetics`` is, with constant
         exchange-current densities for ion transfer and formation. Its mixing
         function, under "SEI" in ``mixing``, is the ideal lattice by default.
+    phase_separating
+        The electrodes, "negative" or "positive" or both, whose active material
+        changes phase, as LiFePO4 does. Its free energy then has a gradient
+        term (Cahn and Hilliard): the chemical potential of the intercalated
+        lithium, in units of R T, is
+
+            mu = f(y) - l^2 div(grad y),
+
+        an unknown field in each particle next to the stoichiometry, with l
+        the "... particle gradient length [m]". The flux in the particle is
+        -c_max D0 y (1 - y) grad mu, with D0 the "... particle reference
+        diffusivity [m2.s-1]", the stoichiometry has no gradient at the surface,
+        and the intercalation reaction takes mu at the surface where it would
+        take f at the surface stoichiometry. The mixing function is by default
+        the lattice gas with the "... electrode interaction parameter [-]",
+        which separates into two phases below -2. The electrode needs specific
+        properties, and the mesh of its particles has to resolve the interface
+        between the phases, about l wide.
     kinetics
         "arcsinh": the interfacial current density is an algebraic unknown and
         Butler-Volmer is imposed as eta = (2RT/F) arcsinh(j / 2 j0), which
@@ -160,6 +189,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         bound_margin: float = BOUND_MARGIN,
         name: str | None = None,
         sei: bool = False,
+        phase_separating: str | Collection[str] = (),
     ):
         if name is None:
             name = "Full cell with SEI" if sei else "SEI-free full cell"
@@ -188,6 +218,23 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                     f"{COMPONENTS}, got {component!r}: {kind!r}"
                 )
                 raise ValueError(msg)
+        if isinstance(phase_separating, str):
+            phase_separating = (phase_separating,)
+        self.phase_separating = tuple(phase_separating)
+        for electrode in self.phase_separating:
+            if electrode not in ELECTRODES:
+                msg = f"phase_separating must be among {ELECTRODES}, got {electrode!r}"
+                raise ValueError(msg)
+            if self.properties[electrode] != "specific":
+                msg = (
+                    f"A phase-separating {electrode} electrode needs specific "
+                    "properties: a measured diffusivity has the thermodynamic "
+                    "factor inside, which is negative where the phases separate"
+                )
+                raise ValueError(msg)
+            if sei and electrode == "negative":
+                msg = "A phase-separating negative electrode cannot carry an SEI"
+                raise ValueError(msg)
         self.T = pybamm.Parameter("Reference temperature [K]")
         terms = {"negative": 13, "positive": 9}
         self.mixing = {
@@ -195,6 +242,12 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 name: (
                     from_ocp(self._ocp(name), self.T)
                     if self.properties[name] == "measured"
+                    else LatticeGas(
+                        pybamm.Parameter(
+                            f"{name.capitalize()} electrode interaction parameter [-]"
+                        )
+                    )
+                    if name in self.phase_separating
                     else RedlichKister.from_parameters(name.capitalize(), n)
                 )
                 for name, n in terms.items()
@@ -480,13 +533,17 @@ class FullCell(pybamm.lithium_ion.BaseModel):
     def _macro(self) -> tuple[Domain, Domain, Domain]:
         return self.cell.subdomains
 
-    def _equilibrium_potential(self, name: str, y_e, y_s=None):
+    def _equilibrium_potential(self, name: str, y_e, y_s=None, mu_s=None):
         """Equilibrium potential of the intercalation reaction of an electrode
-        [V]; at its initial stoichiometry unless ``y_s`` is given."""
+        [V]; at its initial stoichiometry unless ``y_s`` is given, and with the
+        chemical potential ``mu_s`` of its lithium, in units of R T, where
+        that is not the mixing function at ``y_s``."""
         if y_s is None:
             y_s = self._initial_stoichiometry(name)
         f = {
-            ACTIVE_MATERIAL.name: self.mixing[name].f(y_s),
+            ACTIVE_MATERIAL.name: log_activities(
+                ACTIVE_MATERIAL, self.mixing[name], y_s, chemical_potential=mu_s
+            ),
             ELECTROLYTE.name: self.mixing["electrolyte"].f(y_e),
         }
         return INTERCALATION.equilibrium_potential(self._gibbs_energy(name), f, self.T)
@@ -571,9 +628,20 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         y_s = occupancy(f"{Name} particle stoichiometry", mixing, particle)
         phi_s = domain.variable(f"{Name} electrode potential [V]")
         y_surf = pybamm.surf(y_s)
+        separates = name in self.phase_separating
+        mu_s = mu_surf = None
+        if separates:
+            # the stoichiometry has no gradient at the surface
+            y_surf = flat_boundary_value(y_s)
+            # the chemical potential of the lithium is a field of its own, and
+            # the reaction sees its value at the surface
+            mu_s = particle.variable(
+                f"{Name} particle dimensionless chemical potential [-]"
+            )
+            mu_surf = pybamm.surf(mu_s)
 
         # Kinetics
-        U = self._equilibrium_potential(name, y_e, y_surf)
+        U = self._equilibrium_potential(name, y_e, y_surf, mu_surf)
         phi = {ACTIVE_MATERIAL.name: phi_s, ELECTROLYTE.name: phi_e}
         eta = INTERCALATION.overpotential(phi, U)
         j0 = pybamm.FunctionParameter(
@@ -594,35 +662,61 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             j = butler_volmer(j0, eta, self.T, self.alpha)
 
         # Lithium in the particles
-        if self.properties[name] == "measured":
-            diffusion = MeasuredDiffusion(
-                c_max,
-                lambda y: pybamm.FunctionParameter(
-                    f"{Name} particle diffusivity [m2.s-1]",
-                    {f"{Name} particle stoichiometry": y, "Temperature [K]": self.T},
-                ),
+        exchanges = [Exchange(INTERCALATION.outward_flux(ACTIVE_MATERIAL, j))]
+        y_s_init = self._initial_stoichiometry(name)
+        if separates:
+            energy = GradientEnergy(
+                mixing, pybamm.Parameter(f"{Name} particle gradient length [m]")
             )
-        else:
-            diffusion = LatticeDiffusion(
-                mixing,
+            diffusion = LatticeMobility(
                 c_max,
                 pybamm.Parameter(f"{Name} particle reference diffusivity [m2.s-1]"),
             )
-        self.conservation.add(
-            Balance(
-                ACTIVE_MATERIAL,
-                particle,
-                y_s,
-                diffusion.gradient_coefficient(y_s),
-                site_concentration=c_max,
-                volume_fraction=eps_s,
-                exchanges=[Exchange(INTERCALATION.outward_flux(ACTIVE_MATERIAL, j))],
+            self.conservation.add(
+                PotentialBalance(
+                    ACTIVE_MATERIAL,
+                    particle,
+                    y_s,
+                    diffusion.mobility(y_s),
+                    site_concentration=c_max,
+                    volume_fraction=eps_s,
+                    exchanges=exchanges,
+                    potential=mu_s,
+                    potential_law=energy.chemical_potential(y_s),
+                )
             )
-        )
-        self.initial_conditions[y_s] = (
-            pybamm.Parameter(f"Initial concentration in {name} electrode [mol.m-3]")
-            / c_max
-        )
+            # uniform particles: no gradient, so the potential is f
+            self.initial_conditions[mu_s] = mixing.f(y_s_init)
+        else:
+            if self.properties[name] == "measured":
+                diffusion = MeasuredDiffusion(
+                    c_max,
+                    lambda y: pybamm.FunctionParameter(
+                        f"{Name} particle diffusivity [m2.s-1]",
+                        {
+                            f"{Name} particle stoichiometry": y,
+                            "Temperature [K]": self.T,
+                        },
+                    ),
+                )
+            else:
+                diffusion = LatticeDiffusion(
+                    mixing,
+                    c_max,
+                    pybamm.Parameter(f"{Name} particle reference diffusivity [m2.s-1]"),
+                )
+            self.conservation.add(
+                Balance(
+                    ACTIVE_MATERIAL,
+                    particle,
+                    y_s,
+                    diffusion.gradient_coefficient(y_s),
+                    site_concentration=c_max,
+                    volume_fraction=eps_s,
+                    exchanges=exchanges,
+                )
+            )
+        self.initial_conditions[y_s] = y_s_init
 
         # Charge in the solid
         conductivity = pybamm.Parameter(
@@ -669,6 +763,15 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 f"{Name} electrode reaction overpotential [V]": eta,
             }
         )
+        if separates:
+            self.variables.update(
+                {
+                    mu_s.name: mu_s,
+                    f"{Name} particle surface dimensionless chemical potential [-]": (
+                        mu_surf
+                    ),
+                }
+            )
         return _Electrode(
             domain,
             particle,
@@ -968,6 +1071,8 @@ class FullCell(pybamm.lithium_ion.BaseModel):
     def default_parameter_values(self):
         if self.sei:
             from ..parameters.chen2020_net_sei import get_parameter_values
+        elif self.phase_separating:
+            from ..parameters.lfp_like_net import get_parameter_values
         else:
             from ..parameters.lgm50_net import get_parameter_values
 
@@ -994,6 +1099,8 @@ class FullCell(pybamm.lithium_ion.BaseModel):
     @property
     def default_var_pts(self):
         var_pts = {"x_n": 20, "x_s": 10, "x_p": 20, "r_n": 20, "r_p": 20}
+        # particles that change phase have an interface to resolve
+        var_pts |= {f"r_{name[0]}": 40 for name in self.phase_separating}
         return var_pts | ({"xi_n": 10} if self.sei else {})
 
     @property
