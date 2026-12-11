@@ -435,3 +435,43 @@ def test_solvation_reduces_polarisation():
         return solution["Left y"].entries[-1] - solution["Right y"].entries[-1]
 
     assert 0 < difference(4.0) < difference(0.0)
+
+
+# The diffusion potential ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("which", ["electrolyte", "SEI"])
+def test_current_is_the_gradient_of_the_potential_with_the_diffusion_potential(which):
+    """i = -sigma grad [phi + diffusion_potential(y)], checked on profiles by
+    finite differences against the current law written out."""
+    if which == "electrolyte":
+        closure = TwoCarrierTransport(
+            SolvationMixture(4.0), 1.6e4, D=3e-10, lambda_=6e-10, t_plus=0.3
+        )
+        y_of = lambda s: 0.05 + 0.03 * s  # noqa: E731
+    else:
+        closure = TwoCarrierTransport(
+            LatticeGas(), 1000.0, D=1e-17, lambda_=1.5e-9, t_plus=0.9
+        )
+        y_of = lambda s: 0.5 - 0.3 * s**2  # noqa: E731
+    phi_of = lambda s: 0.01 * np.sin(2 * s)  # noqa: E731
+    s, h = np.linspace(0.1, 0.9, 9), 1e-6
+    d = lambda g: (g(s + h) - g(s - h)) / (2 * h)  # noqa: E731
+    y = y_of(s)
+    written_out = -closure.diffusion_coefficient(y) * d(y_of) - closure.conductivity(
+        y
+    ) * d(phi_of)
+    reduced = lambda x: phi_of(x) + closure.diffusion_potential(y_of(x))  # noqa: E731
+    np.testing.assert_allclose(
+        -closure.conductivity(y) * d(reduced), written_out, rtol=1e-6
+    )
+
+
+def test_diffusion_potential_gives_the_potential_drop():
+    closure = TwoCarrierTransport(
+        LatticeGas(), 1000.0, D=1e-17, lambda_=1.5e-9, t_plus=0.9
+    )
+    drop = closure.potential_drop(0.0, 0.2, 0.6)
+    assert drop == pytest.approx(
+        closure.diffusion_potential(0.2) - closure.diffusion_potential(0.6)
+    )

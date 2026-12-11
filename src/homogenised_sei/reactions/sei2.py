@@ -1,5 +1,9 @@
 """The reactions of SEI 2 and of the full system for spherical particles."""
 
+from collections.abc import Mapping
+from typing import Any
+
+from ..constitutive.thermodynamics import F, R
 from ..species.sei2 import (
     ACTIVE_MATERIAL,
     ELECTROLYTE,
@@ -61,3 +65,39 @@ FORMATION = Reaction.from_sides(
     right=[(SEI_PRODUCT, SEI)],
     current=(SEI, ELECTROLYTE),
 )
+
+
+def reference_gibbs_energies(
+    delta_g_intercalation, f_ref: Mapping[str, Any], formation_affinity, T
+) -> dict[str, Any]:
+    """Gibbs energies of the reactions of a particle with an SEI, in units of
+    R T, from a reference state.
+
+    Only their sum over a path is measured: intercalation through the layer is
+    SEI intercalation after ion transfer, so the two add up to
+    ``delta_g_intercalation``, that of the cell without the layer. The rest is
+    fixed by a state at which
+
+    * ion transfer is at equilibrium with the layer at the potential of the
+      electrolyte;
+    * intercalation at the inner face is at equilibrium;
+    * formation is ``formation_affinity`` [V] above ion transfer.
+
+    ``f_ref`` holds the logarithms of the activities at that state under the
+    names of the three phases, as :meth:`Reaction.mixing_term` takes them.
+    Returns the energies under the names of the reactions.
+    """
+    ion = ION_TRANSFER.mixing_term(f_ref)
+    inner = delta_g_intercalation - ion
+    electron = (
+        ELECTRON_TRANSFER.mixing_term(f_ref)
+        + SEI_INTERCALATION.mixing_term(f_ref)
+        - inner
+    )
+    formation = FORMATION.mixing_term(f_ref) - F * formation_affinity / (R * T)
+    return {
+        ION_TRANSFER.name: ion,
+        SEI_INTERCALATION.name: inner,
+        ELECTRON_TRANSFER.name: electron,
+        FORMATION.name: formation,
+    }

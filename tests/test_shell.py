@@ -465,3 +465,67 @@ def test_boundary_drift_takes_the_extrapolated_coefficient(extrapolated):
         assert through == pytest.approx(expected, rel=1e-6)
     else:
         assert abs(through / expected - 1) > 1e-4
+
+
+def ohmic_drop_error(resistive, n_points, depleted=True):
+    """Error of the potential across a layer whose occupancy rises linearly
+    from its inner face, where it is nearly empty when ``depleted``, with the
+    current given at the outer face."""
+    closure = layer_closure()
+    j_out, outer = 0.5, ZETA + L_0
+    y_in, y_out = (0.002, 0.1) if depleted else (0.3, 0.5)
+
+    def y_exact(xi):
+        return y_in + (y_out - y_in) * xi
+
+    r = ZETA + L_0 * np.linspace(0, 1, 200001)
+    integrand = (
+        j_out * (outer / r) ** 2 / closure.conductivity(y_exact((r - ZETA) / L_0))
+    )
+    exact = -np.sum(np.diff(r) * (integrand[1:] + integrand[:-1]) / 2)
+
+    domain = Shell.coordinate_domain("layer", "xi")
+    shell = Shell(domain, ZETA, L_0)
+    y, psi = domain.variable("y"), domain.variable("psi")
+    balance = ChargeBalance(
+        SEI,
+        shell,
+        psi,
+        closure.conductivity(y),
+        boundary_potentials={"left": pybamm.Scalar(0)},
+        boundary_currents={"right": pybamm.Scalar(j_out)},
+        resistive=resistive,
+    )
+    model = pybamm.BaseModel()
+    model.rhs = {y: pybamm.Scalar(0)}
+    model.algebraic = {psi: balance.algebraic}
+    gradient = (pybamm.Scalar(y_out - y_in), "Neumann")
+    model.boundary_conditions = {
+        y: {"left": gradient, "right": gradient},
+        psi: balance.boundary_conditions,
+    }
+    model.initial_conditions = {y: y_exact(shell.xi), psi: pybamm.Scalar(0)}
+    model.variables = {
+        "Outer potential [V]": pybamm.boundary_value(psi, "right"),
+        "Current [A.m-2]": balance.current,
+    }
+    discretise(model, shell, n_points)
+    solution = solve(model, 1.0, 2)
+    through = solution["Current [A.m-2]"](t=1.0, x=0.5)
+    assert through == pytest.approx(j_out * (outer / (ZETA + L_0 / 2)) ** 2, rel=1e-8)
+    return abs(solution["Outer potential [V]"].entries[-1] / exact - 1)
+
+
+def test_resistive_balance_is_better_where_the_conductivity_falls_to_an_end():
+    """Both forms carry the current that is given. Where the layer is nearly
+    empty at its inner face, extrapolating the resistivity to the face gives
+    the potential across it several times more closely than extrapolating the
+    conductivity; where the layer is evenly filled the two agree."""
+    for n_points in (10, 40):
+        plain = ohmic_drop_error(False, n_points)
+        resistive = ohmic_drop_error(True, n_points)
+        assert resistive < 0.2 * plain
+    assert plain > 0.05  # still 6% off on 40 cells
+    assert resistive < 0.01
+    for form in (False, True):
+        assert ohmic_drop_error(form, 10, depleted=False) < 1e-2

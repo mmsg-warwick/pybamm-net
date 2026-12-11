@@ -30,9 +30,11 @@ Homepage = "https://github.com/mmsg-warwick/homogenised-sei"
 # homogenised_sei.parameter_sets.
 [project.entry-points."models"]
 FullCell = "homogenised_sei.assembly.full_cell:FullCell"
+FullCellWithSEI = "homogenised_sei.assembly.full_cell:FullCellWithSEI"
 
 [project.entry-points."parameter_sets"]
 Chen2020_NET = "homogenised_sei.parameters.chen2020_net:get_parameter_values"
+Chen2020_NET_SEI = "homogenised_sei.parameters.chen2020_net_sei:get_parameter_values"
 LGM50_NET = "homogenised_sei.parameters.lgm50_net:get_parameter_values"
 
 [dependency-groups]

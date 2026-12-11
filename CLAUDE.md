@@ -13,9 +13,10 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
 - This library is built against it: full_system_sei is the specification and
   the test reference. When the library reproduces the paper's figures to a
   stated tolerance, the paper repository installs the library instead.
-- State: the SEI-free full cell is assembled, runs experiments and takes
-  measured properties, and is checked against full_system_sei with its SEI
-  switched off (steps 1 to 9 of the brief).
+- State: the full cell is assembled without an SEI (FullCell) and with a
+  growing one (FullCellWithSEI), runs experiments and takes measured
+  properties, and is checked against full_system_sei with its SEI off and on
+  (steps 1 to 11 of the brief).
   Next are the items under "Next steps" in the brief.
 
 ## Read first

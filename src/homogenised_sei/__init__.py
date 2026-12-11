@@ -1,4 +1,4 @@
-"""Composable thermodynamic DFN models on PyBaMM, ready for the SEI."""
+"""Composable thermodynamic battery models on PyBaMM, with a growing SEI."""
 
 from importlib.metadata import version
 

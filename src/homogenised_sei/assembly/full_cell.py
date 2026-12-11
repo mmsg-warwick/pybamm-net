@@ -1,4 +1,5 @@
-"""The SEI-free full cell: SEI 2, (G1)-(G11), with the SEI removed."""
+"""The full cell: SEI 2, (G1)-(G11), without the SEI or with a growing one on
+the negative particles."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ import pybamm
 
 from ..constitutive import (
     LatticeDiffusion,
+    LatticeGas,
     MeasuredDiffusion,
     MeasuredTwoCarrierTransport,
     MixingFunction,
@@ -17,17 +19,30 @@ from ..constitutive import (
     TwoCarrierTransport,
     bound_events,
     bruggeman,
+    closure_event,
     from_ocp,
     occupancy,
 )
 from ..constitutive.effective import Rule
 from ..constitutive.thermodynamics import F, R
 from ..constitutive.variables import BOUND_MARGIN
-from ..geometry import Domain, sphere_specific_area
-from ..reactions import butler_volmer, gibbs_energy_from_ocp, overpotential
-from ..reactions.sei2 import INTERCALATION
-from ..species import Balance, ChargeBalance, Conservation, Exchange
-from ..species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE
+from ..geometry import Domain, Shell, sphere_specific_area
+from ..reactions import (
+    butler_volmer,
+    cathodic_gate,
+    gibbs_energy_from_ocp,
+    log_activities,
+    overpotential,
+)
+from ..reactions.sei2 import (
+    ELECTRON_TRANSFER,
+    FORMATION,
+    INTERCALATION,
+    ION_TRANSFER,
+    SEI_INTERCALATION,
+)
+from ..species import Balance, ChargeBalance, Conservation, Deposit, Exchange
+from ..species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI, SEI_PRODUCT
 
 KINETICS = ("arcsinh", "explicit")
 PROPERTIES = ("specific", "measured")
@@ -48,12 +63,21 @@ class _Electrode:
     c_max: Any
     U: pybamm.Symbol
     eta: pybamm.Symbol
+    #: What the electrolyte exchanges with the electrode, per unit area
+    #: ``area_e`` of the interface it has with it: the lithium ions [mol.m-2.s-1]
+    #: and the current [A.m-2] that leave it
+    flux_e: pybamm.Symbol
+    current_e: pybamm.Symbol
+    area_e: Any
+    porosity: Any
+    porosity_rate: Any = None
 
 
 class FullCell(pybamm.lithium_ion.BaseModel):
-    """Homogenised non-equilibrium-thermodynamics model of a full cell without
-    SEI: negative electrode, separator and positive electrode, with one
-    intercalation reaction in each electrode.
+    """Homogenised non-equilibrium-thermodynamics model of a full cell:
+    negative electrode, separator and positive electrode, with one
+    intercalation reaction in each electrode and, optionally, an SEI on the
+    negative particles.
 
     The unknowns are the occupancies of the particles and of the electrolyte,
     the potentials of the two solids and of the electrolyte and, with arcsinh
@@ -99,6 +123,19 @@ class FullCell(pybamm.lithium_ion.BaseModel):
     solid_efficiency
         Effective-property rules of the solid conductivity under "negative
         electrode" and "positive electrode"; Bruggeman by default.
+    sei
+        Whether the negative particles carry an SEI: a layer of a mixed
+        conductor of lithium ions and electrons that grows into the pore. The
+        layer is resolved across its thickness at every point of the electrode:
+        the occupancy of its lithium ions and its potential are fields on it.
+        Lithium crosses it by intercalation at its inner face and ion transfer
+        at its outer face; electrons enter it at the inner face, at
+        equilibrium; and formation, at the outer face, takes lithium ions and
+        solvent from the electrolyte and electrons from the layer to make more
+        of it. Formation runs one way. The reactions of the layer follow
+        Butler-Volmer explicitly, whatever ``kinetics`` is, with constant
+        exchange-current densities for ion transfer and formation. Its mixing
+        function, under "SEI" in ``mixing``, is the ideal lattice by default.
     kinetics
         "arcsinh": the interfacial current density is an algebraic unknown and
         Butler-Volmer is imposed as eta = (2RT/F) arcsinh(j / 2 j0), which
@@ -121,8 +158,12 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         kinetics: str = "arcsinh",
         alpha: float = 0.5,
         bound_margin: float = BOUND_MARGIN,
-        name: str = "SEI-free full cell",
+        name: str | None = None,
+        sei: bool = False,
     ):
+        if name is None:
+            name = "Full cell with SEI" if sei else "SEI-free full cell"
+        self.sei = sei
         # The lithium-ion base model is what lets pybamm.Experiment drive the cell
         super().__init__(name=name)
         # PyBaMM's electrode state-of-health solver reads open-circuit potential
@@ -161,6 +202,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             "electrolyte": SolvationMixture(
                 pybamm.Parameter("Electrolyte solvation number [-]")
             ),
+            "SEI": LatticeGas(),
             **(mixing or {}),
         }
         self._electrolyte_efficiency = {
@@ -224,11 +266,28 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         # chain: solid (0 V) -> electrolyte -> positive solid.
         y_e_n, _, y_e_p = y_e.children
         phi_e_n, _, phi_e_p = phi_e.children
-        U_n_init = self._equilibrium_potential("negative", y_e_init)
-        phi_e_init = INTERCALATION.potential_across(ACTIVE_MATERIAL, 0.0, U_n_init)
+        if sei:
+            # through the layer: electrons into it, then ions out of it
+            y_sei_init = pybamm.Parameter("Initial SEI occupancy [-]")
+            potentials = self._sei_potentials(
+                "negative",
+                self._initial_stoichiometry("negative"),
+                y_sei_init,
+                y_sei_init,
+                y_e_init,
+            )
+            phi_sei_init = ELECTRON_TRANSFER.potential_across(
+                ACTIVE_MATERIAL, 0.0, potentials[ELECTRON_TRANSFER.name]
+            )
+            phi_e_init = ION_TRANSFER.potential_across(
+                SEI, phi_sei_init, potentials[ION_TRANSFER.name]
+            )
+        else:
+            U_n_init = self._equilibrium_potential("negative", y_e_init)
+            phi_e_init = INTERCALATION.potential_across(ACTIVE_MATERIAL, 0.0, U_n_init)
         U_p_init = self._equilibrium_potential("positive", y_e_init)
         phi_s_p_init = INTERCALATION.potential_across(ELECTROLYTE, phi_e_init, U_p_init)
-        negative = self._electrode(
+        negative = (self._electrode_with_sei if sei else self._electrode)(
             "negative",
             self.negative,
             y_e_n,
@@ -236,6 +295,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             phi_s_init=pybamm.Scalar(0),
             # earthed at the current collector, insulated at the separator
             boundary_potentials={"left": pybamm.Scalar(0)},
+            **({"y_sei_init": y_sei_init, "phi_sei_init": phi_sei_init} if sei else {}),
         )
         positive = self._electrode(
             "positive",
@@ -248,17 +308,22 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         )
 
         # Electrolyte: lithium ions and current enter it from the particles
-        eps_e = self.cell.piecewise(
-            *(pybamm.Parameter(f"{d.name.capitalize()} porosity") for d in self._macro)
+        porosities = (
+            negative.porosity,
+            pybamm.Parameter("Separator porosity"),
+            positive.porosity,
         )
+        eps_e = self.cell.piecewise(*porosities)
         efficiency = self.cell.piecewise(
             *(
-                self._electrolyte_efficiency[d.name](
-                    pybamm.Parameter(f"{d.name.capitalize()} porosity")
-                )
-                for d in self._macro
+                self._electrolyte_efficiency[d.name](porosity)
+                for d, porosity in zip(self._macro, porosities, strict=True)
             )
         )
+        # a layer that grows takes the pore from the electrolyte
+        eps_e_rate = None
+        if negative.porosity_rate is not None:
+            eps_e_rate = self.cell.piecewise(negative.porosity_rate, 0, 0)
         t_plus = pybamm.Parameter("Cation transference number")
         if self.properties["electrolyte"] == "measured":
 
@@ -291,7 +356,9 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 T=self.T,
             )
         j = self.cell.piecewise(negative.j, 0, positive.j)
-        area = self.cell.piecewise(negative.specific_area, 0, positive.specific_area)
+        area = self.cell.piecewise(negative.area_e, 0, positive.area_e)
+        flux = self.cell.piecewise(negative.flux_e, 0, positive.flux_e)
+        current_out = self.cell.piecewise(negative.current_e, 0, positive.current_e)
         i_e = closure.current(y_e, phi_e, efficiency)
         self.conservation.add(
             Balance(
@@ -301,7 +368,8 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 closure.gradient_coefficient(y_e, efficiency),
                 site_concentration=c_tot,
                 volume_fraction=eps_e,
-                exchanges=[Exchange(INTERCALATION.outward_flux(ELECTROLYTE, j), area)],
+                volume_fraction_rate=eps_e_rate,
+                exchanges=[Exchange(flux, area)],
                 drift=closure.drift(i_e),
             )
         )
@@ -311,9 +379,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 self.cell,
                 phi_e,
                 closure.conductivity(y_e, efficiency),
-                exchanges=[
-                    Exchange(INTERCALATION.outward_current(ELECTROLYTE, j), area)
-                ],
+                exchanges=[Exchange(current_out, area)],
                 drift=closure.diffusion_current(y_e, efficiency),
             )
         )
@@ -321,7 +387,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
         # Discharge capacity
         Q = pybamm.Variable("Discharge capacity [A.h]")
 
-        self.rhs = {**self.conservation.rhs, Q: current / 3600}
+        self.rhs.update({**self.conservation.rhs, Q: current / 3600})
         self.algebraic.update(self.conservation.algebraic)
         self.boundary_conditions = self.conservation.boundary_conditions
         self.initial_conditions.update(
@@ -361,6 +427,16 @@ class FullCell(pybamm.lithium_ion.BaseModel):
 
         lithium_s = self.conservation.total(ACTIVE_MATERIAL) * self.area
         lithium_e = self.conservation.total(ELECTROLYTE) * self.area
+        lithium = lithium_s + lithium_e
+        if sei:
+            lithium_sei = self.conservation.total(SEI) * self.area
+            lithium = lithium + lithium_sei
+            self.variables.update(
+                {
+                    "Total lithium in SEI [mol]": lithium_sei,
+                    "Electrolyte volume fraction": eps_e,
+                }
+            )
         self.variables.update(
             {
                 "Time [s]": pybamm.t,
@@ -376,7 +452,7 @@ class FullCell(pybamm.lithium_ion.BaseModel):
                 "Interfacial current density [A.m-2]": j,
                 "Total lithium in particles [mol]": lithium_s,
                 "Total lithium in electrolyte [mol]": lithium_e,
-                "Total lithium [mol]": lithium_s + lithium_e,
+                "Total lithium [mol]": lithium,
             }
         )
 
@@ -407,23 +483,68 @@ class FullCell(pybamm.lithium_ion.BaseModel):
     def _equilibrium_potential(self, name: str, y_e, y_s=None):
         """Equilibrium potential of the intercalation reaction of an electrode
         [V]; at its initial stoichiometry unless ``y_s`` is given."""
-        Name = name.capitalize()
         if y_s is None:
-            y_s = pybamm.Parameter(
-                f"Initial concentration in {name} electrode [mol.m-3]"
-            ) / pybamm.Parameter(f"Maximum concentration in {name} electrode [mol.m-3]")
-        mixing = self.mixing[name]
-        if isinstance(mixing, OCPMixingFunction):
-            delta_g = gibbs_energy_from_ocp(mixing.U_ref, self.f_e_ref, self.T)
-        else:
-            delta_g = pybamm.Parameter(
-                f"{Name} electrode dimensionless reaction Gibbs energy [-]"
-            )
+            y_s = self._initial_stoichiometry(name)
         f = {
             ACTIVE_MATERIAL.name: self.mixing[name].f(y_s),
             ELECTROLYTE.name: self.mixing["electrolyte"].f(y_e),
         }
-        return INTERCALATION.equilibrium_potential(delta_g, f, self.T)
+        return INTERCALATION.equilibrium_potential(self._gibbs_energy(name), f, self.T)
+
+    @staticmethod
+    def _initial_stoichiometry(name: str):
+        return pybamm.Parameter(
+            f"Initial concentration in {name} electrode [mol.m-3]"
+        ) / pybamm.Parameter(f"Maximum concentration in {name} electrode [mol.m-3]")
+
+    def _gibbs_energy(self, name: str):
+        """Gibbs energy of the intercalation reaction of an electrode, in units
+        of R T."""
+        mixing = self.mixing[name]
+        if isinstance(mixing, OCPMixingFunction):
+            return gibbs_energy_from_ocp(mixing.U_ref, self.f_e_ref, self.T)
+        return pybamm.Parameter(
+            f"{name.capitalize()} electrode dimensionless reaction Gibbs energy [-]"
+        )
+
+    def _sei_potentials(self, name: str, y_surf, y_inner, y_outer, y_e) -> dict:
+        """Equilibrium potentials [V] of the four reactions of a particle with
+        an SEI, under their names, for the occupancies at the two faces of the
+        layer.
+
+        Intercalation through the layer is intercalation at its inner face
+        after ion transfer at its outer face, so the Gibbs energies of the two
+        add up to that of the electrode without the layer.
+        """
+        delta_g_ion = pybamm.Parameter(
+            "SEI ion-transfer dimensionless reaction Gibbs energy [-]"
+        )
+        delta_g = {
+            SEI_INTERCALATION: self._gibbs_energy(name) - delta_g_ion,
+            ELECTRON_TRANSFER: pybamm.Parameter(
+                "SEI electron-transfer dimensionless reaction Gibbs energy [-]"
+            ),
+            ION_TRANSFER: delta_g_ion,
+            FORMATION: pybamm.Parameter(
+                "SEI formation dimensionless reaction Gibbs energy [-]"
+            ),
+        }
+        particle = log_activities(ACTIVE_MATERIAL, self.mixing[name], y_surf)
+        electrolyte = log_activities(ELECTROLYTE, self.mixing["electrolyte"], y_e)
+        potentials = {}
+        for reaction, energy in delta_g.items():
+            inner = reaction in (SEI_INTERCALATION, ELECTRON_TRANSFER)
+            f = {
+                ACTIVE_MATERIAL.name: particle,
+                ELECTROLYTE.name: electrolyte,
+                SEI.name: log_activities(
+                    SEI, self.mixing["SEI"], y_inner if inner else y_outer
+                ),
+            }
+            potentials[reaction.name] = reaction.equilibrium_potential(
+                energy, f, self.T
+            )
+        return potentials
 
     @staticmethod
     def _ocp(name: str):
@@ -549,14 +670,306 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             }
         )
         return _Electrode(
-            domain, particle, y_s, phi_s, phi_e, j, specific_area, c_max, U, eta
+            domain,
+            particle,
+            y_s,
+            phi_s,
+            phi_e,
+            j,
+            specific_area,
+            c_max,
+            U,
+            eta,
+            flux_e=INTERCALATION.outward_flux(ELECTROLYTE, j),
+            current_e=INTERCALATION.outward_current(ELECTROLYTE, j),
+            area_e=specific_area,
+            porosity=pybamm.Parameter(f"{domain.name.capitalize()} porosity"),
+        )
+
+    def _electrode_with_sei(
+        self,
+        name: str,
+        domain: Domain,
+        y_e,
+        phi_e,
+        phi_s_init,
+        y_sei_init,
+        phi_sei_init,
+        **boundaries,
+    ) -> _Electrode:
+        """Add an electrode whose particles carry an SEI: the particles, the
+        layer on them, the solid potential and the four reactions."""
+        Name = name.capitalize()
+        T = self.T
+        mixing, mixing_sei = self.mixing[name], self.mixing["SEI"]
+        particle = Domain.particle(f"{name} particle", f"r_{name[0]}", parent=domain)
+        self.sei_domain = Shell.coordinate_domain(
+            f"{name} particle SEI", f"xi_{name[0]}", parent=domain
+        )
+        c_max = pybamm.Parameter(f"Maximum concentration in {name} electrode [mol.m-3]")
+        eps_s = pybamm.Parameter(f"{Name} electrode active material volume fraction")
+        radius = pybamm.Parameter(f"{Name} particle radius [m]")
+        specific_area = sphere_specific_area(eps_s, radius)
+        c_sei = pybamm.Parameter("Maximum SEI concentration [mol.m-3]")
+        thickness_init = pybamm.Parameter("Initial SEI thickness [m]")
+
+        y_s = occupancy(f"{Name} particle stoichiometry", mixing, particle)
+        phi_s = domain.variable(f"{Name} electrode potential [V]")
+        y_sei = occupancy("SEI occupancy", mixing_sei, self.sei_domain)
+        # The potential of the layer is solved for with its diffusion potential
+        # added: the current is then -sigma times the gradient of the unknown
+        psi_sei = self.sei_domain.variable("SEI reduced potential [V]")
+        # nanometres: without a scale the tolerances of the solver would not see it
+        thickness = domain.variable("SEI thickness [m]", scale=thickness_init)
+        y_surf = pybamm.surf(y_s)
+        y_inner = pybamm.BoundaryValue(y_sei, "left")
+        y_outer = pybamm.BoundaryValue(y_sei, "right")
+
+        # Reactions. Electron transfer is at equilibrium, which gives the
+        # potential of the layer at its inner face; the other three have rates.
+        U = self._sei_potentials(name, y_surf, y_inner, y_outer, y_e)
+        phi_sei_inner = ELECTRON_TRANSFER.potential_across(
+            ACTIVE_MATERIAL, phi_s, U[ELECTRON_TRANSFER.name]
+        )
+        closure = TwoCarrierTransport(
+            mixing_sei,
+            c_sei,
+            D=pybamm.Parameter("SEI reference diffusivity [m2.s-1]"),
+            lambda_=pybamm.Parameter("Charge mobility in the SEI [m2.V-1.s-1]"),
+            t_plus=pybamm.Parameter("SEI cation transference number"),
+            T=T,
+        )
+        phi_sei = psi_sei - closure.diffusion_potential(y_sei)
+        phi_sei_outer = pybamm.BoundaryValue(
+            psi_sei, "right"
+        ) - closure.diffusion_potential(y_outer)
+        eta_int = SEI_INTERCALATION.overpotential(
+            {ACTIVE_MATERIAL.name: phi_s, SEI.name: phi_sei_inner},
+            U[SEI_INTERCALATION.name],
+        )
+        outer = {SEI.name: phi_sei_outer, ELECTROLYTE.name: phi_e}
+        eta_ion = ION_TRANSFER.overpotential(outer, U[ION_TRANSFER.name])
+        eta_form = FORMATION.overpotential(outer, U[FORMATION.name])
+        j0_int = pybamm.FunctionParameter(
+            f"{Name} electrode exchange-current density [A.m-2]",
+            {
+                # the electrolyte beyond the layer: sets written for a cell
+                # without one take it
+                "Electrolyte concentration [mol.m-3]": y_e
+                * pybamm.Parameter("Maximum electrolyte concentration [mol.m-3]"),
+                f"{Name} particle surface concentration [mol.m-3]": c_max * y_surf,
+                f"Maximum concentration in {name} electrode [mol.m-3]": c_max,
+                "Temperature [K]": T,
+            },
+        )
+        j0_ion = pybamm.Parameter("SEI ion-transfer exchange-current density [A.m-2]")
+        j0_form = pybamm.Parameter("SEI formation exchange-current density [A.m-2]")
+        j_int = butler_volmer(j0_int, eta_int, T, self.alpha)
+        j_ion = butler_volmer(j0_ion, eta_ion, T, self.alpha)
+        # one way: the layer can stop growing but does not dissolve
+        j_form = butler_volmer(j0_form, eta_form, T, self.alpha) * cathodic_gate(
+            eta_form, T
+        )
+        j_outer = j_ion + j_form  # current through the outer face
+
+        # The layer: formation makes its product on the outer face
+        deposit = Deposit(
+            SEI, SEI_PRODUCT, pybamm.Parameter("SEI molar volume [m3.mol-1]")
+        )
+        shell = Shell(
+            self.sei_domain,
+            radius,
+            thickness,
+            thickness_rate=deposit.thickness_rate(
+                FORMATION.production(SEI_PRODUCT, SEI, j_form)
+            ),
+            specific_area=specific_area,
+        )
+        self.shell = shell
+        charge = self.conservation.add_charge(
+            ChargeBalance(
+                SEI,
+                shell,
+                psi_sei,
+                closure.conductivity(y_sei),
+                exchanges=[
+                    Exchange(ION_TRANSFER.outward_current(SEI, j_ion), side="right"),
+                    Exchange(FORMATION.outward_current(SEI, j_form), side="right"),
+                ],
+                boundary_potentials={
+                    "left": phi_sei_inner + closure.diffusion_potential(y_inner)
+                },
+                resistive=True,
+            )
+        )
+        # The layer stores no charge, so what leaves its outer face entered
+        # through its inner one
+        j_inner = shell.outer_area_ratio * j_outer
+        mass = self.conservation.add(
+            Balance(
+                SEI,
+                shell,
+                y_sei,
+                closure.gradient_coefficient(y_sei),
+                site_concentration=c_sei,
+                exchanges=[
+                    Exchange(SEI_INTERCALATION.outward_flux(SEI, j_int), side="left"),
+                    Exchange(ION_TRANSFER.outward_flux(SEI, j_ion), side="right"),
+                ],
+                # Migration, t i / F, carries nearly all of the flux. The layer
+                # stores no charge, so it has no divergence and enters through
+                # the faces alone; its divergence taken numerically would be
+                # the residual of the charge balance, which is zero only to
+                # the tolerance of the solver and swamps the diffusion.
+                boundary_drifts={
+                    "left": -closure.drift(j_inner),
+                    "right": closure.drift(j_outer),
+                },
+            )
+        )
+        self.conservation.add_deposit(deposit, shell)
+        self.rhs[thickness] = shell.thickness_rate
+        self.initial_conditions.update(
+            {
+                thickness: thickness_init,
+                y_sei: y_sei_init,
+                psi_sei: phi_sei_init + closure.diffusion_potential(y_sei_init),
+            }
+        )
+        porosity = pybamm.Parameter(
+            f"{Name} electrode porosity"
+        ) - shell.volume_fraction_gained(thickness_init)
+
+        # Lithium in the particles
+        if self.properties[name] == "measured":
+            diffusion = MeasuredDiffusion(
+                c_max,
+                lambda y: pybamm.FunctionParameter(
+                    f"{Name} particle diffusivity [m2.s-1]",
+                    {f"{Name} particle stoichiometry": y, "Temperature [K]": T},
+                ),
+            )
+        else:
+            diffusion = LatticeDiffusion(
+                mixing,
+                c_max,
+                pybamm.Parameter(f"{Name} particle reference diffusivity [m2.s-1]"),
+            )
+        self.conservation.add(
+            Balance(
+                ACTIVE_MATERIAL,
+                particle,
+                y_s,
+                diffusion.gradient_coefficient(y_s),
+                site_concentration=c_max,
+                volume_fraction=eps_s,
+                exchanges=[
+                    Exchange(SEI_INTERCALATION.outward_flux(ACTIVE_MATERIAL, j_int))
+                ],
+            )
+        )
+        self.initial_conditions[y_s] = self._initial_stoichiometry(name)
+
+        # Charge in the solid: lithium and electrons leave it for the layer, and
+        # together they carry what leaves the layer at its outer face
+        conductivity = pybamm.Parameter(
+            f"{Name} electrode conductivity [S.m-1]"
+        ) * self._solid_efficiency[domain.name](eps_s)
+        balance = self.conservation.add_charge(
+            ChargeBalance(
+                ACTIVE_MATERIAL,
+                domain,
+                phi_s,
+                conductivity,
+                exchanges=[Exchange(j_outer, shell.outer_specific_area)],
+                **boundaries,
+            )
+        )
+        self.initial_conditions[phi_s] = phi_s_init
+
+        margin = self.bound_margin
+        self.events += [
+            *bound_events(f"{name} particle stoichiometry", y_s, mixing, margin),
+            *bound_events(
+                f"{name} particle surface stoichiometry", y_surf, mixing, margin
+            ),
+            *bound_events("SEI occupancy", y_sei, mixing_sei, margin),
+            *bound_events("SEI inner-face occupancy", y_inner, mixing_sei, margin),
+            *bound_events("SEI outer-face occupancy", y_outer, mixing_sei, margin),
+            closure_event("Pore closure", porosity),
+        ]
+        U_cell = self._equilibrium_potential(name, y_e, y_surf)
+        self.variables.update(
+            {
+                f"x_{name[0]} [m]": domain.spatial_variable,
+                f"r_{name[0]} [m]": particle.spatial_variable,
+                f"xi_{name[0]}": shell.xi,
+                y_s.name: y_s,
+                f"{Name} particle concentration [mol.m-3]": c_max * y_s,
+                f"{Name} particle surface stoichiometry": y_surf,
+                f"{Name} particle surface concentration [mol.m-3]": c_max * y_surf,
+                phi_s.name: phi_s,
+                f"{Name} electrode current density [A.m-2]": balance.current,
+                f"{Name} electrode interfacial current density [A.m-2]": j_int,
+                f"{Name} electrode equilibrium potential [V]": U_cell,
+                f"{Name} electrode reaction overpotential [V]": eta_int,
+                f"{Name} electrode porosity": porosity,
+                # the layer
+                y_sei.name: y_sei,
+                "SEI concentration [mol.m-3]": c_sei * y_sei,
+                "SEI inner-face occupancy": y_inner,
+                "SEI outer-face occupancy": y_outer,
+                psi_sei.name: psi_sei,
+                "SEI potential [V]": phi_sei,
+                "SEI potential at inner face [V]": phi_sei_inner,
+                "SEI potential at outer face [V]": phi_sei_outer,
+                "SEI potential drop [V]": phi_sei_outer - phi_sei_inner,
+                "SEI current density [A.m-2]": charge.current,
+                thickness.name: thickness,
+                "X-averaged SEI thickness [m]": pybamm.x_average(thickness),
+                "SEI growth rate [m.s-1]": shell.thickness_rate,
+                "SEI outer-face specific area [m-1]": shell.outer_specific_area,
+                # its reactions
+                "SEI intercalation current density [A.m-2]": j_int,
+                "SEI ion-transfer current density [A.m-2]": j_ion,
+                "SEI formation current density [A.m-2]": j_form,
+                "SEI outer-face current density [A.m-2]": j_outer,
+                "SEI electron-transfer current density [A.m-2]": j_inner - j_int,
+                "SEI intercalation overpotential [V]": eta_int,
+                "SEI ion-transfer overpotential [V]": eta_ion,
+                "SEI formation overpotential [V]": eta_form,
+                "Lithium bound in SEI [mol]": deposit.amount(shell) * self.area,
+                "Mobile lithium in SEI [mol]": mass.amount * self.area,
+            }
+        )
+        return _Electrode(
+            domain,
+            particle,
+            y_s,
+            phi_s,
+            phi_e,
+            j_int,
+            specific_area,
+            c_max,
+            U_cell,
+            eta_int,
+            flux_e=ION_TRANSFER.outward_flux(ELECTROLYTE, j_ion)
+            + FORMATION.outward_flux(ELECTROLYTE, j_form),
+            current_e=ION_TRANSFER.outward_current(ELECTROLYTE, j_ion)
+            + FORMATION.outward_current(ELECTROLYTE, j_form),
+            area_e=shell.outer_specific_area,
+            porosity=porosity,
+            porosity_rate=-shell.volume_fraction_rate,
         )
 
     # Defaults, so that pybamm.Simulation(model) works ---------------------------
 
     @property
     def default_parameter_values(self):
-        from ..parameters.lgm50_net import get_parameter_values
+        if self.sei:
+            from ..parameters.chen2020_net_sei import get_parameter_values
+        else:
+            from ..parameters.lgm50_net import get_parameter_values
 
         return pybamm.ParameterValues(get_parameter_values())
 
@@ -574,11 +987,14 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             particle = Domain.particle(f"{name} particle", f"r_{name[0]}")
             radius = pybamm.Parameter(f"{name.capitalize()} particle radius [m]")
             geometry |= particle.geometry(0, radius)
+        if self.sei:
+            geometry |= self.shell.geometry
         return pybamm.Geometry(geometry)
 
     @property
     def default_var_pts(self):
-        return {"x_n": 20, "x_s": 10, "x_p": 20, "r_n": 20, "r_p": 20}
+        var_pts = {"x_n": 20, "x_s": 10, "x_p": 20, "r_n": 20, "r_p": 20}
+        return var_pts | ({"xi_n": 10} if self.sei else {})
 
     @property
     def default_submesh_types(self):
@@ -602,3 +1018,12 @@ class FullCell(pybamm.lithium_ion.BaseModel):
             "Electrolyte electrostatic potential [V]",
             "Voltage [V]",
         ]
+
+
+class FullCellWithSEI(FullCell):
+    """:class:`FullCell` with an SEI on the negative particles and measured
+    properties by default: the cell of the paper, with the parameter set
+    ``Chen2020_NET_SEI``. It takes the arguments of :class:`FullCell`."""
+
+    def __init__(self, properties: str | Mapping[str, str] = "measured", **kwargs):
+        super().__init__(properties=properties, sei=True, **kwargs)

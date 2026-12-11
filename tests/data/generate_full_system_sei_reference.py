@@ -1,6 +1,8 @@
-"""Write full_system_sei_dfn_limit.npz, the solution of the paper code with its
-SEI switched off, against which tests/test_full_system_sei.py checks the
-library.
+"""Write the solutions of the paper code against which the tests check the
+library: full_system_sei_dfn_limit.npz, with its SEI switched off
+(tests/test_full_system_sei.py), and full_system_sei_growth.npz, with its SEI
+as in the paper, on a discharge, in storage and on a cycle
+(tests/test_full_cell_sei.py).
 
 The paper code is not part of this repository. Run this from the repository
 root with a checkout of it under docs/refs/full_system_sei:
@@ -51,6 +53,25 @@ OUTPUTS = {
 }
 
 
+def simulation(values, refinement=1, **kwargs):
+    model = HomogenisedSEIDFN()
+    var_pts = {k: n * refinement if "x" in k else n for k, n in BASE.items()}
+    submeshes = dict(model.default_submesh_types)
+    methods = dict(model.default_spatial_methods)
+    for domain in ("negative particle", "positive particle"):
+        submeshes[domain] = pybamm.Uniform1DSubMesh
+        methods[domain] = pybamm.FiniteVolume()
+    return pybamm.Simulation(
+        model,
+        parameter_values=values,
+        var_pts=var_pts | {model.xi: 10},
+        submesh_types=submeshes,
+        spatial_methods=methods,
+        solver=pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10),
+        **kwargs,
+    )
+
+
 def solve(refinement):
     values = pybamm.ParameterValues(get_parameter_values())
     values.update(NO_SEI)
@@ -59,22 +80,7 @@ def solve(refinement):
         values["Negative particle radius [m]"],
         L_SEI,
     )
-    model = HomogenisedSEIDFN()
-    var_pts = {k: n * refinement if "x" in k else n for k, n in BASE.items()}
-    submeshes = dict(model.default_submesh_types)
-    methods = dict(model.default_spatial_methods)
-    for domain in ("negative particle", "positive particle"):
-        submeshes[domain] = pybamm.Uniform1DSubMesh
-        methods[domain] = pybamm.FiniteVolume()
-    simulation = pybamm.Simulation(
-        model,
-        parameter_values=values,
-        var_pts=var_pts | {model.xi: 10},
-        submesh_types=submeshes,
-        spatial_methods=methods,
-        solver=pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10),
-    )
-    solution = simulation.solve([0, T_EVAL[-1]], t_interp=T_EVAL)
+    solution = simulation(values, refinement).solve([0, T_EVAL[-1]], t_interp=T_EVAL)
     assert solution.termination == "final time", solution.termination
     return values, solution
 
@@ -94,3 +100,41 @@ data["c_e_tot"] = values["Electrolyte total site concentration [mol.m-3]"]
 data["solvation_number"] = values["Electrolyte solvation number"]
 np.savez_compressed(HERE / "full_system_sei_dfn_limit.npz", **data)
 print("written", {k: np.shape(v) for k, v in data.items()})
+
+
+# The SEI as in the paper ----------------------------------------------------------
+
+T_STORAGE = np.linspace(0, 30 * 86400, 31)  # a month at rest
+CYCLE = [
+    "Discharge at 1C for 30 minutes",
+    "Rest for 10 minutes",
+    "Charge at C/2 for 30 minutes",
+]
+GROWTH_OUTPUTS = {
+    "voltage": "Voltage [V]",
+    "thickness": "SEI thickness [m]",
+    "y_inner": "SEI inner-face occupancy",
+    "y_outer": "SEI outer-face occupancy",
+    "j_form": "SEI formation current density [A.m-2]",
+    "c_e": "Electrolyte concentration [mol.m-3]",
+    "sto_n": "Negative particle surface stoichiometry",
+    "porosity": "Negative electrode porosity",
+    "bound": "Lithium bound in SEI since t=0 [mol.m-2]",
+}
+
+values = pybamm.ParameterValues(get_parameter_values())
+growth = {"t_discharge": T_EVAL, "t_storage": T_STORAGE}
+runs = {"discharge": simulation(values).solve([0, T_EVAL[-1]], t_interp=T_EVAL)}
+at_rest = values.copy()
+at_rest["Current function [A]"] = 0.0
+runs["storage"] = simulation(at_rest).solve([0, T_STORAGE[-1]], t_interp=T_STORAGE)
+runs["cycle"] = simulation(
+    values, experiment=pybamm.Experiment(CYCLE, period="2 minutes")
+).solve()
+for run, solution in runs.items():
+    assert solution.termination == "final time", (run, solution.termination)
+    for key, name in GROWTH_OUTPUTS.items():
+        growth[f"{key}_{run}"] = solution[name].entries
+growth["t_cycle"] = runs["cycle"]["Time [s]"].entries
+np.savez_compressed(HERE / "full_system_sei_growth.npz", **growth)
+print("written", {k: np.shape(v) for k, v in growth.items()})

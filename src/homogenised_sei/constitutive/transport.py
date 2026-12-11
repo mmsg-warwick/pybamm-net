@@ -89,6 +89,19 @@ class _TwoCarrierFluxes:
         [mol.m-2.s-1]."""
         return self.t_plus / F * current
 
+    def diffusion_potential(self, y):
+        """(R T / F) (2 t - 1) f(y) [V]. With a constant transference number
+        the current density is a gradient,
+
+            i = -sigma grad [phi + diffusion_potential(y)],
+
+        so that the potential in brackets can be solved for in place of phi,
+        with a charge balance that has no diffusion part. Its differences
+        between two points are then those of f, whatever the profile of y
+        between them, which a product of a coefficient and a gradient of y is
+        not when y is steep."""
+        return R * self.T / F * (2 * self.t_plus - 1) * self.mixing.f(y)
+
     def potential_drop(self, ohmic_drop, y_start, y_end):
         """Potential at the end of a path through the phase less that at its
         start [V], in closed form:

@@ -5,15 +5,19 @@ phases and reactions, implementing the homogenised non-equilibrium-thermodynamic
 model of Manmi, Pohl, Landstorfer and Brosa Planella, *A Homogenised Model for SEI
 Growth in Porous Electrodes*.
 
-Phase 1 is the SEI-free full cell. The design and scope are in
+There are two models: `FullCell`, the cell without an SEI, and `FullCellWithSEI`,
+with a growing SEI on the negative particles. The design and scope are in
 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
 
 ```python
 import pybamm
-from homogenised_sei.assembly import FullCell
+from homogenised_sei.assembly import FullCell, FullCellWithSEI
 
 solution = pybamm.Simulation(FullCell()).solve([0, 600])
 solution.plot()
+
+with_sei = pybamm.Simulation(FullCellWithSEI()).solve([0, 600])
+print(with_sei["X-averaged SEI thickness [m]"].entries[-1])
 ```
 
 ## Examples
@@ -30,6 +34,7 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [06-reactions](examples/06-reactions.ipynb) | declaring reactions over species, equilibrium potentials, the reactions of the SEI, one-sided kinetics |
 | [07-building-the-dfn](examples/07-building-the-dfn.ipynb) | the DFN-equivalent model assembled by hand from declarations, against `FullCell` and PyBaMM's DFN |
 | [08-a-layer-on-a-particle](examples/08-a-layer-on-a-particle.ipynb) | a shell on a particle: diffusion across it, a layer that grows, its potential solved as a field, layers that grow out of the electrolyte and close the pore |
+| [09-a-cell-with-sei](examples/09-a-cell-with-sei.ipynb) | the full cell with a growing SEI: a discharge, storage, cycling, and the layer switched off |
 
 ## Install
 
