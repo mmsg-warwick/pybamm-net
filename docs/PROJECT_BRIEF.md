@@ -152,17 +152,18 @@ Parametrisation is out of scope now but will be done on this library. So:
 
 11b. The potential along a path in closed form. `potential_drop` on the two-carrier closures gives Δφ = −∫ i/σ ds − (RT/F)(2t − 1)[f], and `transference_number_without_coupling` the transference number of a conductor with no Onsager cross-coefficient. Decided: in the library the SEI potential is solved as a field on the shell, with its own charge balance, and not through this closed form as in the paper code. The closed form is exact for a spherical shell that stores no charge, so it is the check on the solved field.
 
+11c. A volume fraction that changes in time: a macroscale `Balance` takes `volume_fraction_rate` and adds the term −c_ref y ∂ε/∂t, which conserves ε c_ref y. This is the paper's "salt displaced by the layer", with no separate source. The shell's own weight (L r²) comes with the shell domain.
+
 Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
 **Next steps**, in order, stopping for review after each:
 
 11. The SEI, piece by piece, each checked against `full_system_sei`. The order follows what the probe of step 10 found missing, lowest layer first:
-    1. **Storage that changes in time** (layer 2): a `Balance` with a storage weight w(x, t) and its rate, rhs = (−∇·G − y ∂w/∂t)/w. One change serves the electrolyte with falling porosity (the "salt displaced" term of the paper is y ∂ε/∂t) and the shell.
-    2. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces. It carries two balances: the mass balance of the mobile lithium and a `ChargeBalance` for the SEI potential (∇·i = 0 with the same metric, the potential fixed at the inner face by electron transfer, the current given at the outer face), which today exists on cell-scale domains only.
-    3. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
-    4. **Assembly** (layer 5): the negative electrode with the layer, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
+    1. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces. It carries two balances: the mass balance of the mobile lithium and a `ChargeBalance` for the SEI potential (∇·i = 0 with the same metric, the potential fixed at the inner face by electron transfer, the current given at the outer face), which today exists on cell-scale domains only.
+    2. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
+    3. **Assembly** (layer 5): the negative electrode with the layer, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
 
-    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1 and 2); the stored reference of step 9 with the layer switched off (after 4); then growth at rest and on cycling against the paper code.
+    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1); the stored reference of step 9 with the layer switched off (after 3); then growth at rest and on cycling against the paper code.
 12. Reproduce the three figures of the paper, then make the swap.
 
 Read, do not copy, the reference code when stuck.

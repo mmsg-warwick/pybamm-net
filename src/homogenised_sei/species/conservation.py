@@ -26,8 +26,17 @@ class Balance:
 
     A microscale balance is written per unit volume of its own phase, so the
     volume fraction does not enter it; it enters the amount per unit volume of
-    electrode. The volume fraction and the site concentration are taken constant
-    in time.
+    electrode. The site concentration is constant in time.
+
+    The volume fraction of a macroscale balance may change in time, as that of
+    an electrolyte whose pore is being filled. It is then an expression in the
+    unknowns, and its rate has to be given too, since d(eps y)/dt has the term
+    y d(eps)/dt:
+
+        eps c_ref dy/dt = source - div N - c_ref y d(eps)/dt.
+
+    The last term is what the phase gains in concentration by losing volume. No
+    separate source is needed for it, and the amount eps c_ref y is conserved.
 
     Parameters
     ----------
@@ -43,6 +52,10 @@ class Balance:
         active material, c_tot in the SEI and the electrolyte.
     volume_fraction
         Volume fraction eps of the phase in the electrode.
+    volume_fraction_rate
+        Its rate of change d(eps)/dt [s-1], if it changes: the expression that
+        the model uses for it, which must be the time derivative of
+        ``volume_fraction`` along the solution. Macroscale balances only.
     exchanges
         Exchanges of the mobile species through the interfaces of the phase.
     boundary_fluxes
@@ -70,6 +83,7 @@ class Balance:
     source: Any = 0.0
     drift: Any = None
     boundary_drifts: dict = field(default_factory=dict)
+    volume_fraction_rate: Any = None
 
     def __post_init__(self):
         object.__setattr__(self, "exchanges", tuple(self.exchanges))
@@ -77,6 +91,14 @@ class Balance:
             msg = (
                 f"Phase {self.phase.name!r} is {self.phase.scale.value}scale but "
                 f"domain {self.domain.name!r} is {self.domain.scale.value}scale"
+            )
+            raise ValueError(msg)
+        if self.volume_fraction_rate is not None and (
+            self.phase.scale is not Scale.MACRO
+        ):
+            msg = (
+                "volume_fraction_rate is for macroscale balances: a microscale "
+                "balance is written per unit volume of its own phase"
             )
             raise ValueError(msg)
         for name in ("boundary_fluxes", "boundary_drifts"):
@@ -103,10 +125,25 @@ class Balance:
     @property
     def rhs(self) -> pybamm.Symbol:
         """Right-hand side of dy/dt."""
-        storage = self.site_concentration
+        production = self.source + self._exchanged - pybamm.div(self.flux)
+        if self._storage_rate is not None:
+            production = production - self.occupancy * self._storage_rate
+        return production / self._storage
+
+    @property
+    def _storage(self):
+        """Coefficient w of the stored amount w y, per unit volume of what the
+        balance is written for."""
         if self.phase.scale is Scale.MACRO:
-            storage = self.volume_fraction * storage
-        return (self.source + self._exchanged - pybamm.div(self.flux)) / storage
+            return self.volume_fraction * self.site_concentration
+        return self.site_concentration
+
+    @property
+    def _storage_rate(self):
+        """dw/dt, or None if the storage does not change."""
+        if self.volume_fraction_rate is None:
+            return None
+        return self.volume_fraction_rate * self.site_concentration
 
     @property
     def boundary_conditions(self) -> dict[str, tuple]:
