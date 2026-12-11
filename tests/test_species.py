@@ -8,6 +8,7 @@ from pybamm_net.species import (
     Conservation,
     Exchange,
     Phase,
+    PotentialBalance,
     Species,
     homogenise,
 )
@@ -350,3 +351,75 @@ def test_conservation_stores_charge_balances():
     assert conservation.boundary_conditions == {b.potential: b.boundary_conditions}
     with pytest.raises(ValueError, match="already has a charge balance"):
         conservation.add_charge(charge_balance())
+
+
+# A balance driven by a potential ------------------------------------------------
+
+
+def potential_balance(**kwargs):
+    y = pybamm.Variable("y", domains=PARTICLE.domains)
+    mu = pybamm.Variable("mu", domains=PARTICLE.domains)
+    defaults = {
+        "phase": ACTIVE_MATERIAL,
+        "domain": PARTICLE,
+        "occupancy": y,
+        "gradient_coefficient": y * (1 - y),
+        "site_concentration": 1e3,
+        "potential": mu,
+        "potential_law": y**3 - pybamm.div(pybamm.grad(y)),
+    }
+    return PotentialBalance(**(defaults | kwargs))
+
+
+def test_potential_balance_is_driven_by_the_gradient_of_the_potential():
+    b = potential_balance()
+    y, mu = b.occupancy, b.potential
+    assert b.flux == -(y * (1 - y)) * pybamm.grad(mu)
+    assert b.rhs == (0.0 - pybamm.div(b.flux)) / 1e3
+    assert b.algebraic == mu - (y**3 - pybamm.div(pybamm.grad(y)))
+    drift = pybamm.grad(y)
+    assert potential_balance(drift=drift).flux == b.flux + drift
+
+
+def test_potential_balance_imposes_the_flux_on_the_potential():
+    J = pybamm.Scalar(3.0)
+    b = potential_balance(exchanges=[Exchange(J)])
+    M = b.gradient_coefficient
+    # the flux is on the potential, with the mobility extrapolated to the surface
+    assert b.potential_boundary_conditions == {
+        "left": (pybamm.Scalar(0), "Neumann"),
+        "right": (-J / pybamm.BoundaryValue(M, "right"), "Neumann"),
+    }
+    # and the occupancy has no gradient on either end
+    assert b.boundary_conditions == {
+        "left": (pybamm.Scalar(0), "Neumann"),
+        "right": (pybamm.Scalar(0), "Neumann"),
+    }
+
+
+def test_potential_balance_in_a_conservation():
+    conservation = Conservation()
+    b = conservation.add(potential_balance(exchanges=[Exchange(3.0)]))
+    assert conservation.rhs == {b.occupancy: b.rhs}
+    assert conservation.algebraic == {b.potential: b.algebraic}
+    assert conservation.boundary_conditions == {
+        b.occupancy: b.boundary_conditions,
+        b.potential: b.potential_boundary_conditions,
+    }
+    # it counts its lithium as any balance does
+    assert (
+        b.density == Balance(ACTIVE_MATERIAL, PARTICLE, b.occupancy, 1.0, 1e3).density
+    )
+
+
+def test_potential_balance_checks():
+    with pytest.raises(TypeError, match="potential"):
+        PotentialBalance(ACTIVE_MATERIAL, PARTICLE, pybamm.Variable("y"), 1.0, 1e3)
+    y = pybamm.Variable("y", domain="negative electrode")
+    with pytest.raises(ValueError, match="fixed domain"):
+        potential_balance(
+            phase=ELECTROLYTE,
+            domain=Domain("negative electrode", "x_n"),
+            occupancy=y,
+            volume_fraction_rate=pybamm.Scalar(1),
+        )

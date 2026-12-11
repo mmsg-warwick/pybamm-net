@@ -2,6 +2,7 @@
 
 from .effective import bruggeman, tensor, tortuosity_factor
 from .thermodynamics import (
+    GradientEnergy,
     LatticeGas,
     MixingFunction,
     OCPMixingFunction,
@@ -14,6 +15,7 @@ from .thermodynamics import (
 )
 from .transport import (
     LatticeDiffusion,
+    LatticeMobility,
     MeasuredDiffusion,
     MeasuredTwoCarrierTransport,
     OnsagerCoefficients,
@@ -21,11 +23,13 @@ from .transport import (
     ohmic_current,
     transference_number_without_coupling,
 )
-from .variables import bound_events, closure_event, occupancy
+from .variables import bound_events, closure_event, flat_boundary_value, occupancy
 
 __all__ = [
+    "GradientEnergy",
     "LatticeDiffusion",
     "LatticeGas",
+    "LatticeMobility",
     "MeasuredDiffusion",
     "MeasuredTwoCarrierTransport",
     "MixingFunction",
@@ -38,6 +42,7 @@ __all__ = [
     "bound_events",
     "bruggeman",
     "closure_event",
+    "flat_boundary_value",
     "from_ocp",
     "mixing_function",
     "occupancy",

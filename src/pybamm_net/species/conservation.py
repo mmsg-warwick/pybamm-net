@@ -237,6 +237,74 @@ class Balance:
         return pybamm.Integral(self.density, macro.spatial_variable)
 
 
+@dataclass(frozen=True, kw_only=True)
+class PotentialBalance(Balance):
+    """Mass balance whose flux is driven by the gradient of a potential that
+    is an unknown of its own,
+
+        d/dt (eps c_ref y) + div N = source,    N = -M grad mu + N_drift,
+        mu = potential_law,
+
+    with the occupancy y and the potential mu as unknowns: a differential
+    equation for y and an algebraic one for mu, a field on the same domain.
+
+    This is the form to use when the potential is not a function of y alone,
+    as the chemical potential of a material that changes phase, which has the
+    Laplacian of y in it. Written along the gradient of y, as in
+    :class:`Balance`, the flux of such a material runs backwards where the
+    thermodynamic factor is negative.
+
+    It takes the arguments of :class:`Balance`, with ``gradient_coefficient``
+    now the coefficient M of -grad mu [mol.m-1.s-1 for a dimensionless mu]. The
+    fluxes through the boundaries are imposed on the gradient of mu, with M
+    extrapolated to the boundary. The gradient of y is zero on both ends: the
+    natural condition of a law with a gradient energy, and without effect on
+    a law that has no derivative of y.
+
+    Parameters
+    ----------
+    potential
+        The unknown mu.
+    potential_law
+        What mu equals: an expression in y, which may have derivatives of y.
+    """
+
+    potential: pybamm.Symbol
+    potential_law: Any
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.shell is not None or self.volume_fraction_rate is not None:
+            msg = (
+                "A balance driven by a potential is written for a fixed domain "
+                "and a volume fraction that does not change"
+            )
+            raise ValueError(msg)
+
+    @property
+    def flux(self) -> pybamm.Symbol:
+        """Molar flux N = -M grad mu + N_drift [mol.m-2.s-1]."""
+        flux = -self.gradient_coefficient * pybamm.grad(self.potential)
+        return flux if self.drift is None else flux + self.drift
+
+    @property
+    def algebraic(self) -> pybamm.Symbol:
+        """Residual mu - potential_law of the equation for mu."""
+        return self.potential - self.potential_law
+
+    @property
+    def boundary_conditions(self) -> dict[str, tuple]:
+        """Boundary conditions on y: no gradient along the normal."""
+        return {side: (pybamm.Scalar(0), "Neumann") for side in SIDES}
+
+    @property
+    def potential_boundary_conditions(self) -> dict[str, tuple]:
+        """Boundary conditions on mu, in PyBaMM form, that impose the fluxes."""
+        return _flux_conditions(
+            self.gradient_coefficient, self._outward_fluxes, self.boundary_drifts
+        )
+
+
 def _flux_conditions(
     coefficient, outward_fluxes, boundary_drifts, stretch=1.0, resistive=False
 ) -> dict:
@@ -502,13 +570,23 @@ class Conservation:
 
     @property
     def algebraic(self) -> dict[pybamm.Symbol, pybamm.Symbol]:
-        """The generated charge balances, ready for ``model.algebraic``."""
-        return {b.potential: b.algebraic for b in self._charge_balances.values()}
+        """The generated algebraic equations, ready for ``model.algebraic``:
+        the charge balances, and the laws of the potentials that drive a
+        mass balance."""
+        equations = {
+            b.potential: b.algebraic for b in self if isinstance(b, PotentialBalance)
+        }
+        for balance in self._charge_balances.values():
+            equations[balance.potential] = balance.algebraic
+        return equations
 
     @property
     def boundary_conditions(self) -> dict[pybamm.Symbol, dict]:
         """The boundary conditions, ready for ``model.boundary_conditions``."""
         conditions = {b.occupancy: b.boundary_conditions for b in self}
+        for balance in self:
+            if isinstance(balance, PotentialBalance):
+                conditions[balance.potential] = balance.potential_boundary_conditions
         for balance in self._charge_balances.values():
             conditions[balance.potential] = balance.boundary_conditions
         return conditions

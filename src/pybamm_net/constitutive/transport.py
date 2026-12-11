@@ -353,6 +353,46 @@ class LatticeDiffusion:
         return self.c_max * self.diffusivity(y)
 
 
+@dataclass(frozen=True)
+class LatticeMobility:
+    """Diffusion of intercalated lithium driven by the gradient of its chemical
+    potential mu, in units of R T,
+
+        N = -c_max D0 y (1 - y) grad mu.
+
+    This is the form for a material that changes phase, whose chemical
+    potential is that of :class:`~.thermodynamics.GradientEnergy` and is not a
+    function of y alone. Where it is, mu = f(y), the flux is
+    -c_max D0 (1 - y) Gamma grad y: Fickian diffusion, backwards where
+    Gamma < 0.
+
+    The mobility is not that of :class:`LatticeDiffusion`, whose flux in the
+    same terms is -c_max D0 y^2 (1 - y) grad mu: the two differ by a factor y.
+
+    Parameters
+    ----------
+    c_max
+        Maximum concentration [mol.m-3].
+    D0
+        Reference diffusivity [m2.s-1]: the diffusivity of a dilute, ideal
+        lattice.
+    """
+
+    c_max: Any
+    D0: Any
+
+    def mobility(self, y):
+        """Coefficient M = c_max D0 y (1 - y) of -grad mu in the molar flux
+        [mol.m-1.s-1]."""
+        return self.c_max * self.D0 * y * (1 - y)
+
+    def gradient_coefficient(self, y, mixing: MixingFunction):
+        """Coefficient K = M Gamma / y = c_max D0 (1 - y) Gamma of -grad y in
+        the molar flux [mol.m-1.s-1], when the chemical potential is the
+        mixing function alone."""
+        return self.c_max * self.D0 * (1 - y) * mixing.Gamma(y)
+
+
 def ohmic_current(conductivity, phi, efficiency=1.0):
     """Current density i = -sigma grad phi of an electronic conductor [A.m-2]
     (SEI 2, Eq. 8b)."""

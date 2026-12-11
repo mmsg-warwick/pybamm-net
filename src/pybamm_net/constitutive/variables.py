@@ -25,6 +25,12 @@ events of its own.
 A change of variables, if it is ever needed, replaces these two functions and
 nothing else.
 
+Where the occupancy has no gradient along the normal on a boundary, as that of
+a phase with a gradient energy, its value there is that of the cell next to
+it: :func:`flat_boundary_value`. Extrapolating along a line through the last
+two cells is then wrong, and across an interface between two phases it leaves
+the domain.
+
 A volume fraction is in the same position: the balance of a phase divides by
 it, and a layer that grows can take it to zero. :func:`closure_event` stops the
 simulation before that.
@@ -47,6 +53,19 @@ def occupancy(
     if domain is not None:
         return domain.variable(name, bounds=mixing.domain, **kwargs)
     return pybamm.Variable(name, bounds=mixing.domain, **kwargs)
+
+
+def flat_boundary_value(y: pybamm.Symbol, side: str = "right") -> pybamm.Symbol:
+    """Value of ``y`` on the "left" or "right" end of its domain when its
+    gradient vanishes there: that of the cell next to the end, which differs
+    from the value on the end at second order in the size of the cell.
+
+    Unlike ``pybamm.surf``, which extrapolates along a line through the last
+    two cells, it stays between the values of the cells. An interface between
+    two phases that reaches the boundary would otherwise be extrapolated out
+    of the domain of the mixing function.
+    """
+    return pybamm.BoundaryValue(y, side, order="constant")
 
 
 #: Default distance from the ends of the domain at which the events fire.
