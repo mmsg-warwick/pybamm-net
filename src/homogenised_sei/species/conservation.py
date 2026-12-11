@@ -6,7 +6,7 @@ from typing import Any
 import pybamm
 
 from ..geometry import Domain, Scale, Shell
-from .declarations import Phase
+from .declarations import Phase, Species
 from .homogenisation import SIDES, Exchange, homogenise
 
 
@@ -374,12 +374,79 @@ class ChargeBalance:
         return conditions
 
 
+@dataclass(frozen=True)
+class Deposit:
+    """An immobile species that a layer is made of, such as the product of the
+    SEI. It has no balance: a reaction makes it on the outer face of the layer,
+    and that moves the face.
+
+    Parameters
+    ----------
+    phase, species
+        The phase of the layer and the species it is made of, which is not one
+        of those that share the occupancy of the phase.
+    molar_volume
+        Volume of the layer per mole of the species [m3.mol-1].
+    lithium_content
+        Moles of lithium bound in a mole of the species.
+    """
+
+    phase: Phase
+    species: Species
+    molar_volume: Any
+    lithium_content: Any = 1.0
+
+    def __post_init__(self):
+        if self.species not in self.phase.species:
+            msg = f"{self.species.name!r} is not a species of phase {self.phase.name!r}"
+            raise ValueError(msg)
+        if self.species in self.phase.reduced:
+            msg = (
+                f"{self.species.name!r} shares the occupancy of phase "
+                f"{self.phase.name!r}: it is not what the layer is made of"
+            )
+            raise ValueError(msg)
+
+    def thickness_rate(self, production):
+        """dL/dt [m.s-1] of a layer on whose outer face the species is made at
+        the rate ``production`` [mol.m-2.s-1], per unit area of that face."""
+        return self.molar_volume * production
+
+    def density(self, shell: Shell):
+        """Moles of lithium bound in the layers per unit volume of electrode
+        [mol.m-3]."""
+        return self.lithium_content * shell.volume_fraction / self.molar_volume
+
+    def amount(self, shell: Shell):
+        """Moles of lithium bound in the layers of an electrode, per unit
+        cross-section [mol.m-2]."""
+        macro = shell.domain.parent
+        if macro is None or macro.scale is not Scale.MACRO:
+            msg = (
+                f"Shell {shell.domain.name!r} has no macroscale domain to "
+                "integrate over; use density"
+            )
+            raise ValueError(msg)
+        return pybamm.Integral(self.density(shell), macro.spatial_variable)
+
+
 class Conservation:
     """The balances of a model, stored per phase and domain."""
 
     def __init__(self):
         self._balances: dict[tuple[str, str], Balance] = {}
         self._charge_balances: dict[tuple[str, str], ChargeBalance] = {}
+        self._deposits: dict[tuple[str, str], tuple[Deposit, Shell]] = {}
+
+    def add_deposit(self, deposit: Deposit, shell: Shell) -> Deposit:
+        """Store what the layers of ``shell`` are made of, so that the lithium
+        bound in them is counted by :meth:`total`."""
+        key = (deposit.phase.name, shell.domain.name)
+        if key in self._deposits:
+            msg = f"Phase {key[0]!r} already has a deposit in {key[1]!r}"
+            raise ValueError(msg)
+        self._deposits[key] = (deposit, shell)
+        return deposit
 
     def add(self, balance: Balance) -> Balance:
         """Store a balance; a phase has one balance per domain."""
@@ -428,10 +495,16 @@ class Conservation:
         return conditions
 
     def total(self, *phases: Phase) -> pybamm.Symbol:
-        """Moles of the mobile species of the given phases over all their
-        domains, per unit cross-section [mol.m-2]; a conservation diagnostic."""
+        """Moles of lithium in the given phases over all their domains, per
+        unit cross-section [mol.m-2]: the mobile species and what is bound in
+        their deposits. A conservation diagnostic."""
         names = {phase.name for phase in phases}
         amounts = [b.amount for b in self if b.phase.name in names]
+        amounts += [
+            deposit.amount(shell)
+            for deposit, shell in self._deposits.values()
+            if deposit.phase.name in names
+        ]
         if not amounts:
             msg = f"No balance has been declared for {sorted(names)}"
             raise KeyError(msg)

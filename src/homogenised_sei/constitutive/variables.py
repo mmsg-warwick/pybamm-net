@@ -24,6 +24,10 @@ events of its own.
 
 A change of variables, if it is ever needed, replaces these two functions and
 nothing else.
+
+A volume fraction is in the same position: the balance of a phase divides by
+it, and a layer that grows can take it to zero. :func:`closure_event` stops the
+simulation before that.
 """
 
 import pybamm
@@ -69,3 +73,20 @@ def bound_events(
         pybamm.Event(f"Minimum {name}", pybamm.min(y) - (lower + margin)),
         pybamm.Event(f"Maximum {name}", (upper - margin) - pybamm.max(y)),
     ]
+
+
+#: Default volume fraction at which a closing pore stops the simulation.
+CLOSURE_MARGIN = 1e-3
+
+
+def closure_event(
+    name: str, volume_fraction: pybamm.Symbol, margin: float = CLOSURE_MARGIN
+) -> pybamm.Event:
+    """Event that ends a simulation when ``volume_fraction`` falls to
+    ``margin`` anywhere: a pore that a growing layer has all but filled. The
+    balance of the phase divides by its volume fraction, so the margin has to
+    be positive."""
+    if not 0 < margin < 1:
+        msg = f"margin must be in (0, 1), got {margin}"
+        raise ValueError(msg)
+    return pybamm.Event(name, pybamm.min(volume_fraction) - margin)

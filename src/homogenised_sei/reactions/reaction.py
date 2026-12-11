@@ -189,6 +189,26 @@ class Reaction:
         msg = f"Reaction {self.name!r} is not driven by phase {phase.name!r}"
         raise ValueError(msg)
 
+    def rate(self, j):
+        """Rate at which the reaction runs as written, per unit interface area
+        [mol.m-2.s-1], for a current density j: -j / (charge_number F)."""
+        return -j / (self.charge_number * F)
+
+    def production(self, species, phase: Phase, j):
+        """Moles of ``species`` of ``phase`` made per unit interface area and
+        time [mol.m-2.s-1]: its coefficient times the rate. This is how a
+        reaction feeds a species that is not the mobile one of its phase, such
+        as the product that an SEI is made of."""
+        count = sum(
+            nu
+            for of_species, of_phase, nu in self.stoichiometry
+            if of_phase == phase and of_species == species
+        )
+        if count == 0:
+            msg = f"Reaction {self.name!r} has no {species.name!r} in {phase.name!r}"
+            raise ValueError(msg)
+        return count * self.rate(j)
+
     def outward_flux(self, phase: Phase, j):
         """Molar flux of the mobile species leaving ``phase`` through the
         interface [mol.m-2.s-1] (Eqs. 16 and 19)."""

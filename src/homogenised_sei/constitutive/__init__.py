@@ -21,7 +21,7 @@ from .transport import (
     ohmic_current,
     transference_number_without_coupling,
 )
-from .variables import bound_events, occupancy
+from .variables import bound_events, closure_event, occupancy
 
 __all__ = [
     "LatticeDiffusion",
@@ -37,6 +37,7 @@ __all__ = [
     "available_mixing_functions",
     "bound_events",
     "bruggeman",
+    "closure_event",
     "from_ocp",
     "mixing_function",
     "occupancy",

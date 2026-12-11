@@ -156,15 +156,16 @@ Parametrisation is out of scope now but will be done on this library. So:
 
 11d. The shell domain. `Shell` (geometry layer) is a layer of thickness L(x, t) on a particle of radius ζ, on the fixed coordinate ξ = (r − ζ)/L: area ratio a = (r/ζ)², weight w = L a and its rate, the velocity of the grid, integrals over the layer. `Balance` and `ChargeBalance` take a `Shell` as their domain and write ∂(w c)/∂t = −∂_ξ[a(N − ξ L̇ c)] and ∂_ξ(a i) = 0, with everything given in physical terms. A flux through the moving face is relative to that face. The SEI potential is solved as a field on the shell; `potential_drop` is its check (agreement to 1 µV on 40 cells for a 22 mV drop). Finding: a drift at a boundary must be written with its coefficient extrapolated to the boundary (`pybamm.BoundaryValue`), as for a flux; with the coefficient at the boundary value of y, the current through the layer was 16 A/m² for 20 given, because the current is a small difference of its ohmic and diffusion parts. The assembly must follow this. Notebooks 07 (the DFN-equivalent model built by hand) and 08 (a layer on a particle).
 
+11e. Growth. `Reaction.rate` and `Reaction.production` give the rate at which a reaction makes a species that is not the mobile one of its phase. A `Deposit` (species layer) declares the immobile species a layer is made of, with its molar volume and lithium content: it turns the production on the outer face into dL/dt and gives the lithium bound in the layers, which `Conservation.total` counts once the deposit is added. `Shell` gives the outer specific area, the volume fraction of the layers and its rate, and the volume fraction gained since a reference thickness, from which the porosity follows. `closure_event` (constitutive/variables.py) stops the solve when a volume fraction falls to a margin (1e-3 by default). Check: an electrode whose electrolyte is turned into layers conserves lithium to 1e-8 on 10 and 40 points, and a closing pore stops at the margin. Example in notebook 08.
+
 Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
 **Next steps**, in order, stopping for review after each:
 
 11. The SEI, piece by piece, each checked against `full_system_sei`. The order follows what the probe of step 10 found missing, lowest layer first:
-    1. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
-    2. **Assembly** (layer 5): the negative electrode with the layer, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
+    1. **Assembly** (layer 5): the negative electrode with the layer, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
 
-    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell and the stored reference of step 9 with the layer switched off (both after 2); then growth at rest and on cycling against the paper code.
+    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell and the stored reference of step 9 with the layer switched off (both after 1); then growth at rest and on cycling against the paper code.
 12. Reproduce the three figures of the paper, then make the swap.
 
 Read, do not copy, the reference code when stuck.

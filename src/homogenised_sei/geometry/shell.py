@@ -163,6 +163,38 @@ class Shell:
         rate = self.thickness_rate
         return isinstance(rate, pybamm.Symbol) or rate != 0
 
+    def _area(self):
+        if self.specific_area is None:
+            msg = "The shell needs a specific_area for quantities per volume"
+            raise ValueError(msg)
+        return self.specific_area
+
+    @property
+    def outer_specific_area(self):
+        """Area of the outer faces per unit volume of electrode [m-1]: where
+        the layers meet the electrolyte."""
+        return self._area() * self.outer_area_ratio
+
+    @property
+    def volume_fraction(self):
+        """Volume of the layers per unit volume of electrode."""
+        return self._area() * self.volume
+
+    @property
+    def volume_fraction_rate(self):
+        """d(volume_fraction)/dt [s-1]: the outer area times dL/dt. The pore
+        loses what the layers gain."""
+        return self.outer_specific_area * self.thickness_rate
+
+    def volume_fraction_gained(self, reference_thickness):
+        """Volume fraction of the layers minus what it is at a reference
+        thickness. A porosity known at that thickness, minus this, is the
+        porosity now."""
+        zeta = self.inner_radius
+        now = (1 + self.thickness / zeta) ** 3
+        then = (1 + reference_thickness / zeta) ** 3
+        return self._area() * zeta * (now - then) / 3
+
     def per_thickness(self, expression):
         """An expression written with gradients in xi, on the edges, as the
         physical one: divided by L. Fluxes from the transport closures, which
