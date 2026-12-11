@@ -4,10 +4,10 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import SolvationMixture, bound_events, occupancy
-from homogenised_sei.geometry import Domain
-from homogenised_sei.species import Balance, Conservation
-from homogenised_sei.species.sei2 import ELECTROLYTE
+from pybamm_net.constitutive import SolvationMixture, bound_events, occupancy
+from pybamm_net.geometry import Domain
+from pybamm_net.species import Balance, Conservation
+from pybamm_net.species.sei2 import ELECTROLYTE
 
 L = 1e-4  # [m]
 D = 1e-10  # [m2.s-1]

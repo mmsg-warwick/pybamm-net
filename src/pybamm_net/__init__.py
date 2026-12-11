@@ -4,7 +4,7 @@ from importlib.metadata import version
 
 from .entry_point import EntryPoints
 
-__version__ = version("homogenised-sei")
+__version__ = version("pybamm-net")
 
 #: Models registered under the ``models`` entry-point group.
 models = EntryPoints("models")

@@ -1,10 +1,10 @@
-# homogenised-sei
+# pybamm-net
 
 Standalone Python library on PyBaMM (26.12+) for battery models built from
 non-equilibrium thermodynamics (NET), assembled from declared species, phases
 and reactions. The long-run aim is for NET models to replace the DFN family.
 The first target is the homogenised SEI model of Manmi, Pohl, Landstorfer and
-Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
+Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
 
 ## Route
 - The paper code lives in docs/refs/full_system_sei: a working, monolithic

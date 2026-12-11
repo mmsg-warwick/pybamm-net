@@ -12,14 +12,14 @@ import numpy as np
 import pybamm
 import pytest
 
-import homogenised_sei
-from homogenised_sei.assembly import FullCell
-from homogenised_sei.parameters import (
+import pybamm_net
+from pybamm_net.assembly import FullCell
+from pybamm_net.parameters import (
     FULL_SYSTEM_SEI_DERIVED,
     FULL_SYSTEM_SEI_NAMES,
     from_full_system_sei,
 )
-from homogenised_sei.parameters.chen2020_net import get_parameter_values
+from pybamm_net.parameters.chen2020_net import get_parameter_values
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = np.load(ROOT / "tests/data/full_system_sei_dfn_limit.npz")
@@ -48,7 +48,7 @@ def test_chen2020_net_is_chen2020_with_three_more_entries():
         values[name] is chen[name] or values[name] == chen[name] for name in chen
     )
     assert values["Maximum electrolyte concentration [mol.m-3]"] == 13000.0
-    assert homogenised_sei.parameter_sets["Chen2020_NET"] is get_parameter_values
+    assert pybamm_net.parameter_sets["Chen2020_NET"] is get_parameter_values
 
 
 def test_chen2020_net_runs_the_measured_cell():

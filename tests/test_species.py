@@ -1,8 +1,8 @@
 import pybamm
 import pytest
 
-from homogenised_sei.geometry import Domain, Scale, sphere_specific_area
-from homogenised_sei.species import (
+from pybamm_net.geometry import Domain, Scale, sphere_specific_area
+from pybamm_net.species import (
     Balance,
     ChargeBalance,
     Conservation,
@@ -11,7 +11,7 @@ from homogenised_sei.species import (
     Species,
     homogenise,
 )
-from homogenised_sei.species.sei2 import (
+from pybamm_net.species.sei2 import (
     ACTIVE_MATERIAL,
     ANION,
     ELECTROLYTE,

@@ -27,7 +27,7 @@ class GrowthLimitedSEI(pybamm.BaseModel):
     The layer does not dissolve.
 
     The model reads the parameters of
-    :class:`~homogenised_sei.assembly.FullCellWithSEI` with measured
+    :class:`~pybamm_net.assembly.FullCellWithSEI` with measured
     properties, and is a check on it: where its assumptions hold, the two grow
     the same layer. It is written for the ideal lattice, the default mixing
     function of the SEI there.

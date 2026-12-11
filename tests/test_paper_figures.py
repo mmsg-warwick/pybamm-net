@@ -12,9 +12,9 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.assembly import FullCellWithSEI, GrowthLimitedSEI
-from homogenised_sei.constitutive.thermodynamics import F
-from homogenised_sei.parameters.chen2020_net_sei import get_parameter_values
+from pybamm_net.assembly import FullCellWithSEI, GrowthLimitedSEI
+from pybamm_net.constitutive.thermodynamics import F
+from pybamm_net.parameters.chen2020_net_sei import get_parameter_values
 
 FIGURES = np.load(Path(__file__).parent / "data/full_system_sei_figures.npz")
 DAY = (

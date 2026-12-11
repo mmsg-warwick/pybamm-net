@@ -32,8 +32,8 @@ class Shell:
         d(w c)/dt = -d/dxi [ a (N - xi dL/dt c) ] + w S,
 
     with N the physical flux, whose gradients are those in xi divided by L.
-    :class:`~homogenised_sei.species.Balance` and
-    :class:`~homogenised_sei.species.ChargeBalance` take a shell in place of a
+    :class:`~pybamm_net.species.Balance` and
+    :class:`~pybamm_net.species.ChargeBalance` take a shell in place of a
     domain and write this form. In it, the bracket at xi = 1 is the flux
     relative to the moving face, which is what a reaction on the face gives.
 

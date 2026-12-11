@@ -4,25 +4,25 @@ from pathlib import Path
 
 import pytest
 
-import homogenised_sei
+import pybamm_net
 
 # Bottom to top: each layer may import only from the layers before it.
 LAYERS = ["geometry", "species", "constitutive", "reactions", "assembly"]
-SRC = Path(homogenised_sei.__file__).parent
+SRC = Path(pybamm_net.__file__).parent
 
 
 def test_version():
-    assert isinstance(homogenised_sei.__version__, str)
+    assert isinstance(pybamm_net.__version__, str)
 
 
 @pytest.mark.parametrize("layer", LAYERS)
 def test_layers_import(layer):
-    importlib.import_module(f"homogenised_sei.{layer}")
+    importlib.import_module(f"pybamm_net.{layer}")
 
 
 @pytest.mark.parametrize("group", ["models", "parameter_sets"])
 def test_entry_points(group):
-    entries = getattr(homogenised_sei, group)
+    entries = getattr(pybamm_net, group)
     assert entries.group == group
     for name in entries:
         assert entries[name] is not None
@@ -31,16 +31,16 @@ def test_entry_points(group):
 
 
 def test_registered_entry_points():
-    from homogenised_sei.assembly import FullCell
-    from homogenised_sei.parameters.lgm50_net import get_parameter_values
+    from pybamm_net.assembly import FullCell
+    from pybamm_net.parameters.lgm50_net import get_parameter_values
 
-    assert homogenised_sei.models["FullCell"] is FullCell
-    assert homogenised_sei.parameter_sets["LGM50_NET"] is get_parameter_values
+    assert pybamm_net.models["FullCell"] is FullCell
+    assert pybamm_net.parameter_sets["LGM50_NET"] is get_parameter_values
 
 
 def _imported_layers(path: Path) -> set[str]:
     """Layers of this package imported by the module at ``path``."""
-    package = ["homogenised_sei", *path.relative_to(SRC).parts[:-1]]
+    package = ["pybamm_net", *path.relative_to(SRC).parts[:-1]]
     found = set()
     for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Import):
@@ -53,7 +53,7 @@ def _imported_layers(path: Path) -> set[str]:
             continue
         for module in modules:
             parts = module.split(".")
-            if parts[0] == "homogenised_sei" and len(parts) > 1 and parts[1] in LAYERS:
+            if parts[0] == "pybamm_net" and len(parts) > 1 and parts[1] in LAYERS:
                 found.add(parts[1])
     return found
 

@@ -2,9 +2,9 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import LatticeGas, SolvationMixture, from_ocp
-from homogenised_sei.constitutive.thermodynamics import F, R
-from homogenised_sei.reactions import (
+from pybamm_net.constitutive import LatticeGas, SolvationMixture, from_ocp
+from pybamm_net.constitutive.thermodynamics import F, R
+from pybamm_net.reactions import (
     Reaction,
     butler_volmer,
     cathodic_gate,
@@ -12,14 +12,14 @@ from homogenised_sei.reactions import (
     log_activities,
     overpotential,
 )
-from homogenised_sei.reactions.sei2 import (
+from pybamm_net.reactions.sei2 import (
     ELECTRON_TRANSFER,
     FORMATION,
     INTERCALATION,
     ION_TRANSFER,
     SEI_INTERCALATION,
 )
-from homogenised_sei.species.sei2 import (
+from pybamm_net.species.sei2 import (
     ACTIVE_MATERIAL,
     ELECTROLYTE,
     ELECTRON,

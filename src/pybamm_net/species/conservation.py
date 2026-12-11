@@ -38,7 +38,7 @@ class Balance:
     The last term is what the phase gains in concentration by losing volume. No
     separate source is needed for it, and the amount eps c_ref y is conserved.
 
-    On a :class:`~homogenised_sei.geometry.Shell`, given in place of the domain,
+    On a :class:`~pybamm_net.geometry.Shell`, given in place of the domain,
     the balance is written on the fixed coordinate of the shell, with its
     metric and the motion of its grid. Everything is still given as on any
     domain: K, the drift, the sources and the fluxes are the physical ones, and

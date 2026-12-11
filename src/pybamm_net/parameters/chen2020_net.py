@@ -27,7 +27,7 @@ def get_parameter_values():
 
     These are the choices of the paper code (``full_system_sei``), so that this
     set, with its exchange-current densities made constant, is that cell
-    without the SEI; see :func:`homogenised_sei.parameters.from_full_system_sei`.
+    without the SEI; see :func:`pybamm_net.parameters.from_full_system_sei`.
     """
     values = dict(pybamm.parameter_sets["Chen2020"])
     c_e_init = values["Initial concentration in electrolyte [mol.m-3]"]

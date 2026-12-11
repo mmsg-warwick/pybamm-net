@@ -85,7 +85,7 @@ Dependency runs strictly downward: assembly knows reactions, reactions know cons
 - **Units:** SI, concentrations in mol m⁻³, energies in J mol⁻¹.
 - **Naming:** keep NET parameter names where they exist (`delta_g_A`, `y_n0`, `c_max`, `kappa`, `t_plus`, `D_e`, `lambda_e`); new names follow the same style.
 - **Form:** dimensional equations; dimensionless groups computed as diagnostics only.
-- **Versions and licence:** PyBaMM 26.12 onwards; BSD-3. Repository `mmsg-warwick/homogenised-sei`.
+- **Versions and licence:** PyBaMM 26.12 onwards; BSD-3. Repository `mmsg-warwick/pybamm-net`.
 
 ## Phase 1 scope
 
@@ -198,7 +198,8 @@ Read, do not copy, the reference code when stuck.
 ## Open questions
 
 - **Decided:** PyBaMM 26.12 onwards, with whichever Python versions that release supports.
-- **Decided:** project-specific for now. Repository `homogenised-sei` in the `mmsg-warwick` organisation.
+- **Decided:** project-specific for now. Repository `pybamm-net` in the `mmsg-warwick` organisation.
+- **Decided (Dec 11, 2026):** the library is `pybamm-net` (import `pybamm_net`), renamed from `homogenised-sei` after step 12: its scope is NET models, not one model of the SEI. The paper code keeps its package name, `homogenised_sei_pybamm`.
 - **Decided:** sign convention as in the SEI 2 paper (anodic-positive, normal from active material to electrolyte).
 - **Decided:** licence BSD-3.
 - **Decided:** the `Gamma_e` discrepancy in `fixed_sei` (lines 147–149, used at lines 457 and 478) is a bug. The correct form is the papers' Γ\_e = 1 + 2κy/(1−2y) (SEI 2 Eq. 14, SEI 1 Eq. 48), as in the NET repo. Do not reuse the `fixed_sei` version; add a unit test checking Γ = y·df/dy by automatic differentiation.

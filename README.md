@@ -1,8 +1,8 @@
-# homogenised-sei
+# pybamm-net
 
-Battery models on [PyBaMM](https://pybamm.org) assembled from declared species,
-phases and reactions, implementing the homogenised non-equilibrium-thermodynamics
-model of Manmi, Pohl, Landstorfer and Brosa Planella, *A Homogenised Model for SEI
+Non-equilibrium thermodynamics (NET) in [PyBaMM](https://pybamm.org): battery
+models assembled from declared species, phases and reactions. The first is the
+homogenised model of Manmi, Pohl, Landstorfer and Brosa Planella, *A Homogenised Model for SEI
 Growth in Porous Electrodes*.
 
 There are two models of the cell: `FullCell`, without an SEI, and `FullCellWithSEI`,
@@ -12,7 +12,7 @@ model B of one particle and its layer, a check on the second. The design and sco
 
 ```python
 import pybamm
-from homogenised_sei.assembly import FullCell, FullCellWithSEI
+from pybamm_net.assembly import FullCell, FullCellWithSEI
 
 solution = pybamm.Simulation(FullCell()).solve([0, 600])
 solution.plot()
@@ -60,11 +60,11 @@ The package is layered, and each layer imports only from the layers below it:
 
 | Layer | Package | Responsibility |
 | --- | --- | --- |
-| 5 | `homogenised_sei.assembly` | submodels, cell boundary conditions, PyBaMM models |
-| 4 | `homogenised_sei.reactions` | stoichiometry, kinetics, interface conditions |
-| 3 | `homogenised_sei.constitutive` | thermodynamics, transport closures, effective properties |
-| 2 | `homogenised_sei.species` | species and phase declarations, generic conservation |
-| 1 | `homogenised_sei.geometry` | domains, meshes, transport scales |
+| 5 | `pybamm_net.assembly` | submodels, cell boundary conditions, PyBaMM models |
+| 4 | `pybamm_net.reactions` | stoichiometry, kinetics, interface conditions |
+| 3 | `pybamm_net.constitutive` | thermodynamics, transport closures, effective properties |
+| 2 | `pybamm_net.species` | species and phase declarations, generic conservation |
+| 1 | `pybamm_net.geometry` | domains, meshes, transport scales |
 
 ## Licence
 

@@ -3,7 +3,7 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
-name = "homogenised-sei"
+name = "pybamm-net"
 description = "Composable thermodynamic DFN models on PyBaMM: the homogenised non-equilibrium-thermodynamics model of SEI growth in porous electrodes"
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -23,20 +23,20 @@ dynamic = ["version"]
 dependencies = ["pybamm>=26.12"]
 
 [project.urls]
-Homepage = "https://github.com/mmsg-warwick/homogenised-sei"
-"Bug Tracker" = "https://github.com/mmsg-warwick/homogenised-sei/issues"
+Homepage = "https://github.com/mmsg-warwick/pybamm-net"
+"Bug Tracker" = "https://github.com/mmsg-warwick/pybamm-net/issues"
 
-# Entry-point groups, read by homogenised_sei.models and
-# homogenised_sei.parameter_sets.
+# Entry-point groups, read by pybamm_net.models and
+# pybamm_net.parameter_sets.
 [project.entry-points."models"]
-FullCell = "homogenised_sei.assembly.full_cell:FullCell"
-FullCellWithSEI = "homogenised_sei.assembly.full_cell:FullCellWithSEI"
-GrowthLimitedSEI = "homogenised_sei.assembly.reduced:GrowthLimitedSEI"
+FullCell = "pybamm_net.assembly.full_cell:FullCell"
+FullCellWithSEI = "pybamm_net.assembly.full_cell:FullCellWithSEI"
+GrowthLimitedSEI = "pybamm_net.assembly.reduced:GrowthLimitedSEI"
 
 [project.entry-points."parameter_sets"]
-Chen2020_NET = "homogenised_sei.parameters.chen2020_net:get_parameter_values"
-Chen2020_NET_SEI = "homogenised_sei.parameters.chen2020_net_sei:get_parameter_values"
-LGM50_NET = "homogenised_sei.parameters.lgm50_net:get_parameter_values"
+Chen2020_NET = "pybamm_net.parameters.chen2020_net:get_parameter_values"
+Chen2020_NET_SEI = "pybamm_net.parameters.chen2020_net_sei:get_parameter_values"
+LGM50_NET = "pybamm_net.parameters.lgm50_net:get_parameter_values"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "nbmake>=1.5", {include-group = "docs"}]
@@ -45,7 +45,7 @@ docs = ["matplotlib>=3.8", "ipykernel>=6", "nbclient>=0.10"]
 [tool.hatch]
 version.source = "vcs"
 version.fallback-version = "0.0.0"
-build.targets.wheel.packages = ["src/homogenised_sei"]
+build.targets.wheel.packages = ["src/pybamm_net"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2,7 +2,7 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import (
+from pybamm_net.constitutive import (
     LatticeDiffusion,
     LatticeGas,
     MeasuredDiffusion,
@@ -15,10 +15,10 @@ from homogenised_sei.constitutive import (
     ohmic_current,
     transference_number_without_coupling,
 )
-from homogenised_sei.constitutive.thermodynamics import F, R
-from homogenised_sei.geometry import Domain
-from homogenised_sei.species import Balance
-from homogenised_sei.species.sei2 import ELECTROLYTE
+from pybamm_net.constitutive.thermodynamics import F, R
+from pybamm_net.geometry import Domain
+from pybamm_net.species import Balance
+from pybamm_net.species.sei2 import ELECTROLYTE
 
 T = 298.15
 

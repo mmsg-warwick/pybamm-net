@@ -2,7 +2,7 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import bruggeman, tensor, tortuosity_factor
+from pybamm_net.constitutive import bruggeman, tensor, tortuosity_factor
 
 RULES = {
     "Bruggeman": (bruggeman(1.5), lambda eps: eps**1.5),

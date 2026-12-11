@@ -4,15 +4,15 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import (
+from pybamm_net.constitutive import (
     LatticeGas,
     TwoCarrierTransport,
     transference_number_without_coupling,
 )
-from homogenised_sei.constitutive.thermodynamics import F
-from homogenised_sei.geometry import Domain, Shell
-from homogenised_sei.species import Balance, ChargeBalance, Conservation, Exchange
-from homogenised_sei.species.sei2 import ELECTROLYTE, SEI
+from pybamm_net.constitutive.thermodynamics import F
+from pybamm_net.geometry import Domain, Shell
+from pybamm_net.species import Balance, ChargeBalance, Conservation, Exchange
+from pybamm_net.species.sei2 import ELECTROLYTE, SEI
 
 ZETA = 2e-8  # particle radius [m]: small, so that the curvature matters
 L_0 = 1e-8  # thickness [m]

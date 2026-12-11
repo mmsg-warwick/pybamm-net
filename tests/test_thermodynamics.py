@@ -2,7 +2,7 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import (
+from pybamm_net.constitutive import (
     LatticeGas,
     MixingFunction,
     RedlichKister,
@@ -12,7 +12,7 @@ from homogenised_sei.constitutive import (
     mixing_function,
     register,
 )
-from homogenised_sei.constitutive.thermodynamics import F, R
+from pybamm_net.constitutive.thermodynamics import F, R
 
 T = 298.15
 

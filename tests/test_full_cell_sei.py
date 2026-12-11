@@ -12,21 +12,21 @@ import numpy as np
 import pybamm
 import pytest
 
-import homogenised_sei
-from homogenised_sei.assembly import FullCell, FullCellWithSEI
-from homogenised_sei.constitutive import LatticeGas, SolvationMixture
-from homogenised_sei.constitutive.thermodynamics import F, R
-from homogenised_sei.parameters import FULL_SYSTEM_SEI_CONVERTED, from_full_system_sei
-from homogenised_sei.parameters.chen2020_net_sei import get_parameter_values
-from homogenised_sei.reactions import log_activities
-from homogenised_sei.reactions.sei2 import (
+import pybamm_net
+from pybamm_net.assembly import FullCell, FullCellWithSEI
+from pybamm_net.constitutive import LatticeGas, SolvationMixture
+from pybamm_net.constitutive.thermodynamics import F, R
+from pybamm_net.parameters import FULL_SYSTEM_SEI_CONVERTED, from_full_system_sei
+from pybamm_net.parameters.chen2020_net_sei import get_parameter_values
+from pybamm_net.reactions import log_activities
+from pybamm_net.reactions.sei2 import (
     ELECTRON_TRANSFER,
     FORMATION,
     ION_TRANSFER,
     SEI_INTERCALATION,
     reference_gibbs_energies,
 )
-from homogenised_sei.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
+from pybamm_net.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
 
 ROOT = Path(__file__).resolve().parents[1]
 GROWTH = np.load(ROOT / "tests/data/full_system_sei_growth.npz")
@@ -149,7 +149,7 @@ def test_reference_state_is_at_equilibrium():
 
 def test_parameter_set():
     values = get_parameter_values()
-    assert homogenised_sei.parameter_sets["Chen2020_NET_SEI"] is get_parameter_values
+    assert pybamm_net.parameter_sets["Chen2020_NET_SEI"] is get_parameter_values
     eps_s = values["Negative electrode active material volume fraction"]
     ratio = 1 + 5e-9 / values["Negative particle radius [m]"]
     # particles, layers and pores fill the electrode
@@ -209,7 +209,7 @@ def test_options():
     model = FullCell(properties="measured", sei=True, kinetics="explicit")
     assert "xi_n" in model.default_var_pts
     assert "negative particle SEI" in model.default_geometry
-    assert homogenised_sei.models["FullCellWithSEI"] is FullCellWithSEI
+    assert pybamm_net.models["FullCellWithSEI"] is FullCellWithSEI
 
 
 def test_discharge_conserves_lithium(discharge):

@@ -2,13 +2,13 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import (
+from pybamm_net.constitutive import (
     LatticeGas,
     SolvationMixture,
     bound_events,
     occupancy,
 )
-from homogenised_sei.geometry import Domain
+from pybamm_net.geometry import Domain
 
 
 def test_occupancy_takes_bounds_from_mixing_function():

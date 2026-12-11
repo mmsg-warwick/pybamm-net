@@ -4,16 +4,16 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import (
+from pybamm_net.constitutive import (
     LatticeGas,
     SolvationMixture,
     bound_events,
     occupancy,
 )
-from homogenised_sei.constitutive.thermodynamics import F
-from homogenised_sei.geometry import Domain, sphere_specific_area
-from homogenised_sei.species import Balance, Conservation, Exchange
-from homogenised_sei.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE
+from pybamm_net.constitutive.thermodynamics import F
+from pybamm_net.geometry import Domain, sphere_specific_area
+from pybamm_net.species import Balance, Conservation, Exchange
+from pybamm_net.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE
 
 
 def discretise(model, lengths, n_points=20):

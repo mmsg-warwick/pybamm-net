@@ -7,17 +7,17 @@ import numpy as np
 import pybamm
 import pytest
 
-import homogenised_sei
-from homogenised_sei.assembly import FullCell
-from homogenised_sei.constitutive import (
+import pybamm_net
+from pybamm_net.assembly import FullCell
+from pybamm_net.constitutive import (
     LatticeDiffusion,
     LatticeGas,
     RedlichKister,
     SolvationMixture,
     tortuosity_factor,
 )
-from homogenised_sei.constitutive.thermodynamics import F, R
-from homogenised_sei.parameters.lgm50_net import get_parameter_values
+from pybamm_net.constitutive.thermodynamics import F, R
+from pybamm_net.parameters.lgm50_net import get_parameter_values
 
 COARSE = {"x_n": 8, "x_s": 4, "x_p": 8, "r_n": 10, "r_p": 10}
 T_END = 600  # [s]
@@ -473,7 +473,7 @@ def dfn_pair(refinement=1):
     solver = pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10)
     t = np.linspace(0, 1800, 7)
 
-    values = pybamm.ParameterValues(homogenised_sei.parameter_sets["Chen2020_NET"]())
+    values = pybamm.ParameterValues(pybamm_net.parameter_sets["Chen2020_NET"]())
     ours = pybamm.Simulation(
         FullCell(properties="measured"),
         parameter_values=values,

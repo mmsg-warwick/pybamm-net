@@ -5,13 +5,13 @@ import numpy as np
 import pybamm
 import pytest
 
-from homogenised_sei.constitutive import SolvationMixture, closure_event, occupancy
-from homogenised_sei.constitutive.thermodynamics import F
-from homogenised_sei.geometry import Domain, Shell
-from homogenised_sei.reactions import Reaction
-from homogenised_sei.reactions.sei2 import FORMATION, ION_TRANSFER
-from homogenised_sei.species import Balance, Conservation, Deposit, Exchange
-from homogenised_sei.species.sei2 import (
+from pybamm_net.constitutive import SolvationMixture, closure_event, occupancy
+from pybamm_net.constitutive.thermodynamics import F
+from pybamm_net.geometry import Domain, Shell
+from pybamm_net.reactions import Reaction
+from pybamm_net.reactions.sei2 import FORMATION, ION_TRANSFER
+from pybamm_net.species import Balance, Conservation, Deposit, Exchange
+from pybamm_net.species.sei2 import (
     ELECTROLYTE,
     ELECTRON,
     LITHIUM_ION,

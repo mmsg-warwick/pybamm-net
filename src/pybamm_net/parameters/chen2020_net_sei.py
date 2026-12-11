@@ -51,7 +51,7 @@ def get_parameter_values():
     * ion transfer as fast as intercalation, and formation 1e-4 of it.
 
     The Gibbs energies come from a reference state, with
-    :func:`~homogenised_sei.reactions.sei2.reference_gibbs_energies`: the
+    :func:`~pybamm_net.reactions.sei2.reference_gibbs_energies`: the
     initial one, with the layer half occupied, at which ion transfer and
     intercalation are at equilibrium and formation is 6 RT/F above ion
     transfer.
