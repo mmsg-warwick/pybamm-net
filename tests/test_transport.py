@@ -13,6 +13,7 @@ from homogenised_sei.constitutive import (
     bound_events,
     occupancy,
     ohmic_current,
+    transference_number_without_coupling,
 )
 from homogenised_sei.constitutive.thermodynamics import F, R
 from homogenised_sei.geometry import Domain
@@ -157,7 +158,7 @@ def test_ohmic_current():
     assert ohmic_current(215.0, phi, 0.5) == -(0.5 * 215.0) * pybamm.grad(phi)
 
 
-# Concentration polarisation ------------------------------------------------------
+# Measured properties ------------------------------------------------------------
 
 
 def measured_electrolyte(specific):
@@ -229,6 +230,102 @@ def test_measured_diffusion():
     np.testing.assert_allclose(
         same.gradient_coefficient(y), lattice.gradient_coefficient(y)
     )
+
+
+# The potential drop along a path --------------------------------------------------
+
+
+def sei_layer(**kwargs):
+    """A layer like the SEI of the paper: an ideal lattice that conducts ions
+    and nearly blocks electrons."""
+    molar_conductivity = 1.5e-7  # [S.m2.mol-1]
+    t = transference_number_without_coupling(1e-20, molar_conductivity, T)
+    defaults = {
+        "mixing": LatticeGas(),
+        "c_tot": 1000.0,
+        "D": 1e-20,
+        "lambda_": molar_conductivity / F,
+        "t_plus": t,
+        "T": T,
+    }
+    return TwoCarrierTransport(**(defaults | kwargs))
+
+
+@pytest.mark.parametrize(
+    ("closure", "length", "scale"),
+    [(electrolyte(), 1e-4, 30.0), (sei_layer(), 5e-9, 3.0)],
+    ids=["electrolyte", "SEI"],
+)
+@pytest.mark.parametrize("planar", [True, False])
+def test_potential_drop_is_the_current_law_integrated(closure, length, scale, planar):
+    """Build phi(s) from the closed form at every point of a path, then recover
+    the current from Eq. (11a) by finite differences."""
+    s = np.linspace(0.0, length, 8001)
+    y = 0.2 + 0.15 * np.sin(s / length) + 0.1 * s / length
+    radius = 2 * length + s
+    # a layer that stores no charge: the current is uniform on a plane, and
+    # falls as 1 / r^2 on a sphere
+    current = scale * (np.ones_like(s) if planar else (radius[-1] / radius) ** 2)
+    integrand = current / closure.conductivity(y)
+    steps = np.diff(s) * (integrand[1:] + integrand[:-1]) / 2
+    ohmic = np.concatenate([[0.0], np.cumsum(steps)])
+    phi = closure.potential_drop(ohmic, y[0], y)
+
+    recovered = -closure.diffusion_coefficient(y) * np.gradient(
+        y, s
+    ) - closure.conductivity(y) * np.gradient(phi, s)
+    np.testing.assert_allclose(recovered[5:-5], current[5:-5], rtol=1e-4)
+
+
+def test_potential_drop_limits():
+    closure = electrolyte()
+    # uniform composition: Ohm's law
+    assert closure.potential_drop(0.02, 0.1, 0.1) == pytest.approx(-0.02)
+    # no current: the diffusion potential, which vanishes at t = 1/2
+    drop = closure.potential_drop(0.0, 0.05, 0.1)
+    mixing = closure.mixing
+    assert drop == pytest.approx(
+        -R * T / F * (2 * 0.2594 - 1) * (mixing.f(0.1) - mixing.f(0.05))
+    )
+    assert electrolyte(t_plus=0.5).potential_drop(0.0, 0.05, 0.1) == 0
+    # reversing the path reverses the drop
+    assert closure.potential_drop(-0.02, 0.1, 0.05) == pytest.approx(
+        -closure.potential_drop(0.02, 0.05, 0.1)
+    )
+
+
+def test_potential_drop_accepts_symbols_and_the_measured_closure():
+    y = pybamm.Variable("y")
+    drop = measured_electrolyte(electrolyte()).potential_drop(
+        pybamm.Variable("ohmic"), 0.1, y
+    )
+    assert isinstance(drop, pybamm.Symbol)
+    assert measured_electrolyte(electrolyte()).potential_drop(
+        0.02, 0.05, 0.1
+    ) == pytest.approx(electrolyte().potential_drop(0.02, 0.05, 0.1))
+
+
+def test_transference_number_without_coupling():
+    D, molar_conductivity = 1e-20, 1.5e-7
+    t = transference_number_without_coupling(D, molar_conductivity, T)
+    assert 0.5 <= t < 1
+    assert 1 - t == pytest.approx(D * F**2 / (2 * molar_conductivity * R * T), rel=1e-3)
+    # it is the parameter set with no cross-coefficient, for either root
+    for root in (t, 1 - t):
+        onsager = sei_layer(t_plus=root).onsager
+        assert abs(onsager.D12) < 1e-12 * max(onsager.D11, onsager.D22)
+        assert sei_layer(t_plus=root).is_dissipative
+    # the largest diffusivity a conductivity allows gives t = 1/2
+    D_max = molar_conductivity * R * T / (2 * F**2)
+    assert transference_number_without_coupling(
+        D_max, molar_conductivity, T
+    ) == pytest.approx(0.5, abs=1e-7)
+    with pytest.raises(ValueError, match="must not exceed 1"):
+        transference_number_without_coupling(1.01 * D_max, molar_conductivity, T)
+    symbol = transference_number_without_coupling(
+        pybamm.Parameter("D"), molar_conductivity, T
+    )
+    assert isinstance(symbol, pybamm.Symbol)
 
 
 # Concentration polarisation ------------------------------------------------------

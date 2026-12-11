@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pybamm
 
 from .thermodynamics import F, MixingFunction, R
@@ -87,6 +88,63 @@ class _TwoCarrierFluxes:
         """Part t i / F of the molar flux carried by the current, Eq. (11b)
         [mol.m-2.s-1]."""
         return self.t_plus / F * current
+
+    def potential_drop(self, ohmic_drop, y_start, y_end):
+        """Potential at the end of a path through the phase less that at its
+        start [V], in closed form:
+
+            delta phi = -int i / sigma ds - (R T / F) (2 t - 1) [f(y_end) - f(y_start)].
+
+        It is Eq. (11a) solved for grad phi, with Gamma grad y / y = grad f,
+        and integrated. The second term needs only the two ends.
+
+        Where the current along the path is known, as across a layer that
+        stores no charge, this replaces a charge balance: the potential is not
+        an unknown.
+
+        Parameters
+        ----------
+        ohmic_drop
+            The integral of i / sigma along the path [V], with i the current
+            density along it and sigma that of :meth:`conductivity`. It depends
+            on the geometry, which the closure does not know.
+        y_start, y_end
+            Occupancies at the two ends of the path.
+        """
+        thermal = R * self.T / F * (2 * self.t_plus - 1)
+        return -ohmic_drop - thermal * (self.mixing.f(y_end) - self.mixing.f(y_start))
+
+
+def transference_number_without_coupling(D, molar_conductivity, T=298.15):
+    """Transference number of the faster carrier in a two-carrier phase whose
+    Onsager cross-coefficient vanishes.
+
+    With D12 = 0, Eq. (9) ties the three transport parameters together,
+
+        D = 2 t (1 - t) Lambda R T / F^2,
+
+    so the diffusivity and the molar conductivity fix t up to which carrier is
+    the faster: this returns the root t >= 1/2, and 1 - t is the other. In an
+    SEI that conducts ions and nearly blocks electrons it is the share of the
+    current that the ions carry.
+
+    Parameters
+    ----------
+    D
+        Diffusivity [m2.s-1].
+    molar_conductivity
+        Lambda [S.m2.mol-1].
+    T
+        Temperature [K].
+    """
+    x = 2 * D * F**2 / (molar_conductivity * R * T)
+    if not isinstance(x, pybamm.Symbol) and np.any(np.asarray(x) > 1):
+        msg = (
+            "No transference number gives this diffusivity without a "
+            "cross-coefficient: 2 D F^2 / (Lambda R T) must not exceed 1"
+        )
+        raise ValueError(msg)
+    return (1 + np.sqrt(1 - x)) / 2
 
 
 @dataclass(frozen=True)

@@ -150,18 +150,19 @@ Parametrisation is out of scope now but will be done on this library. So:
 
 11a. Reactions over species (first piece of step 11). A `Reaction` is a signed stoichiometry over (species, phase) with the pair of phases its current runs between; `from_sides` writes it as two sides. Charge conservation is checked, and the charge number is derived, so a reaction can be written in either direction with the Gibbs energy of that direction. Species that share the occupancy of their phase have its mixing function; others have what the mixing function declares (the solvation mixture declares its free solvent, ln(1 − 2yₑ)). All five reactions of the paper are declared, with the equilibrium potentials of the paper. `cathodic_gate` makes a reaction one-sided.
 
+11b. The potential along a path in closed form. `potential_drop` on the two-carrier closures gives Δφ = −∫ i/σ ds − (RT/F)(2t − 1)[f], and `transference_number_without_coupling` the transference number of a conductor with no Onsager cross-coefficient. Decided: in the library the SEI potential is solved as a field on the shell, with its own charge balance, and not through this closed form as in the paper code. The closed form is exact for a spherical shell that stores no charge, so it is the check on the solved field.
+
 Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
 **Next steps**, in order, stopping for review after each:
 
 11. The SEI, piece by piece, each checked against `full_system_sei`. The order follows what the probe of step 10 found missing, lowest layer first:
-    1. **Potential drop across a layer** (layer 3), written explicitly and not as a charge balance on the shell (decided): Δφ = −∫ i/σ ds − (RT/F)(2t − 1)[f], from the two-carrier closure, and the transference number of a conductor with no cross coefficient.
-    2. **Storage that changes in time** (layer 2): a `Balance` with a storage weight w(x, t) and its rate, rhs = (−∇·G − y ∂w/∂t)/w. One change serves the electrolyte with falling porosity (the "salt displaced" term of the paper is y ∂ε/∂t) and the shell.
-    3. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces.
-    4. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
-    5. **Assembly** (layer 5): the negative electrode with the layer, the outer-face unknown u, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
+    1. **Storage that changes in time** (layer 2): a `Balance` with a storage weight w(x, t) and its rate, rhs = (−∇·G − y ∂w/∂t)/w. One change serves the electrolyte with falling porosity (the "salt displaced" term of the paper is y ∂ε/∂t) and the shell.
+    2. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces. It carries two balances: the mass balance of the mobile lithium and a `ChargeBalance` for the SEI potential (∇·i = 0 with the same metric, the potential fixed at the inner face by electron transfer, the current given at the outer face), which today exists on cell-scale domains only.
+    3. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
+    4. **Assembly** (layer 5): the negative electrode with the layer, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
 
-    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1 to 3); the stored reference of step 9 with the layer switched off (after 5); then growth at rest and on cycling against the paper code.
+    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1 and 2); the stored reference of step 9 with the layer switched off (after 4); then growth at rest and on cycling against the paper code.
 12. Reproduce the three figures of the paper, then make the swap.
 
 Read, do not copy, the reference code when stuck.

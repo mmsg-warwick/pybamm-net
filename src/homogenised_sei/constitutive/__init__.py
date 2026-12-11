@@ -19,6 +19,7 @@ from .transport import (
     OnsagerCoefficients,
     TwoCarrierTransport,
     ohmic_current,
+    transference_number_without_coupling,
 )
 from .variables import bound_events, occupancy
 
@@ -43,4 +44,5 @@ __all__ = [
     "register",
     "tensor",
     "tortuosity_factor",
+    "transference_number_without_coupling",
 ]
