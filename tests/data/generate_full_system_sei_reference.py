@@ -2,7 +2,8 @@
 library: full_system_sei_dfn_limit.npz, with its SEI switched off
 (tests/test_full_system_sei.py), and full_system_sei_growth.npz, with its SEI
 as in the paper, on a discharge, in storage and on a cycle
-(tests/test_full_cell_sei.py).
+(tests/test_full_cell_sei.py); and full_system_sei_figures.npz, the runs behind
+the figures of the paper (tests/test_paper_figures.py).
 
 The paper code is not part of this repository. Run this from the repository
 root with a checkout of it under docs/refs/full_system_sei:
@@ -53,7 +54,7 @@ OUTPUTS = {
 }
 
 
-def simulation(values, refinement=1, **kwargs):
+def simulation(values, refinement=1, xi=10, **kwargs):
     model = HomogenisedSEIDFN()
     var_pts = {k: n * refinement if "x" in k else n for k, n in BASE.items()}
     submeshes = dict(model.default_submesh_types)
@@ -64,7 +65,7 @@ def simulation(values, refinement=1, **kwargs):
     return pybamm.Simulation(
         model,
         parameter_values=values,
-        var_pts=var_pts | {model.xi: 10},
+        var_pts=var_pts | {model.xi: xi},
         submesh_types=submeshes,
         spatial_methods=methods,
         solver=pybamm.IDAKLUSolver(rtol=1e-8, atol=1e-10),
@@ -138,3 +139,48 @@ for run, solution in runs.items():
 growth["t_cycle"] = runs["cycle"]["Time [s]"].entries
 np.savez_compressed(HERE / "full_system_sei_growth.npz", **growth)
 print("written", {k: np.shape(v) for k, v in growth.items()})
+
+
+# The figures of the paper -----------------------------------------------------------
+# Figure 2 is a month of daily use, which takes a minute or two; figure 3 is a
+# year of storage against model B.
+
+from homogenised_sei_pybamm import reduced  # noqa: E402
+
+DAY = (
+    "Discharge at C/3 for 1.5 hours",
+    "Rest for 4 hours",
+    "Charge at C/3 until 4.2 V",
+    "Rest for 17 hours",
+)
+BALANCE = {
+    "negative": "Lithium in negative particles [mol.m-2]",
+    "positive": "Lithium in positive particles [mol.m-2]",
+    "mobile": "Mobile lithium in SEI [mol.m-2]",
+    "bound": "Lithium bound in SEI since t=0 [mol.m-2]",
+    "electrolyte": "Lithium in electrolyte [mol.m-2]",
+    "total": "Total lithium [mol.m-2]",
+}
+YEAR = 8760 * 3600.0
+T_YEAR = np.linspace(0, YEAR, 1001)
+
+figures = {"t_year": T_YEAR}
+month = simulation(values, experiment=pybamm.Experiment([DAY] * 30)).solve()
+assert month.termination == "final time", month.termination
+figures["month_duration"] = month.t[-1]
+for key, name in BALANCE.items():
+    amount = month[name].entries
+    figures[f"month_{key}"] = np.array([amount[0], amount[-1]])
+figures["month_drift"] = np.abs(
+    month[BALANCE["total"]].entries / month[BALANCE["total"]].entries[0] - 1
+).max()
+figures["month_thickness"] = month["X-averaged SEI thickness [m]"].entries[-1]
+
+year = simulation(at_rest, xi=40).solve([0, YEAR], t_interp=T_YEAR)
+assert year.termination == "final time", year.termination
+figures["year_thickness"] = year["X-averaged SEI thickness [m]"].entries
+figures["year_model_B"] = reduced.solve_model_B(
+    reduced.ReducedCell(values), YEAR, len(T_YEAR)
+)["L"]
+np.savez_compressed(HERE / "full_system_sei_figures.npz", **figures)
+print("written", {k: np.shape(v) for k, v in figures.items()})

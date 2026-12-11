@@ -16,8 +16,9 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
 - State: the full cell is assembled without an SEI (FullCell) and with a
   growing one (FullCellWithSEI), runs experiments and takes measured
   properties, and is checked against full_system_sei with its SEI off and on
-  (steps 1 to 11 of the brief).
-  Next are the items under "Next steps" in the brief.
+  (steps 1 to 11 of the brief). The three figures of the paper are reproduced
+  to the tolerances stated under step 12, with GrowthLimitedSEI as model B.
+  Next is the swap, under "Next steps" in the brief.
 
 ## Read first
 - docs/PROJECT_BRIEF.md is the spec: goals, design principles, layers,
@@ -65,7 +66,7 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/homogenised-sei.
 
 ## Commands
 - uv sync            install
-- uv run pytest      tests
+- uv run pytest      tests (-m "not slow" leaves out the month of cycling)
 - uv run ruff check . lint
 - uv run pytest --nbmake examples   run the example notebooks
 

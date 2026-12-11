@@ -5,8 +5,9 @@ phases and reactions, implementing the homogenised non-equilibrium-thermodynamic
 model of Manmi, Pohl, Landstorfer and Brosa Planella, *A Homogenised Model for SEI
 Growth in Porous Electrodes*.
 
-There are two models: `FullCell`, the cell without an SEI, and `FullCellWithSEI`,
-with a growing SEI on the negative particles. The design and scope are in
+There are two models of the cell: `FullCell`, without an SEI, and `FullCellWithSEI`,
+with a growing SEI on the negative particles. `GrowthLimitedSEI` is the reduced
+model B of one particle and its layer, a check on the second. The design and scope are in
 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
 
 ```python
@@ -35,6 +36,7 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [07-building-the-dfn](examples/07-building-the-dfn.ipynb) | the DFN-equivalent model assembled by hand from declarations, against `FullCell` and PyBaMM's DFN |
 | [08-a-layer-on-a-particle](examples/08-a-layer-on-a-particle.ipynb) | a shell on a particle: diffusion across it, a layer that grows, its potential solved as a field, layers that grow out of the electrolyte and close the pore |
 | [09-a-cell-with-sei](examples/09-a-cell-with-sei.ipynb) | the full cell with a growing SEI: a discharge, storage, cycling, and the layer switched off |
+| [10-figures-of-the-paper](examples/10-figures-of-the-paper.ipynb) | the three figures of the paper: the limit of a DFN model, lithium over a month of daily use, a year of storage against the reduced model B |
 
 ## Install
 

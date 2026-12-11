@@ -116,7 +116,7 @@ None of these is implemented in phase 1, but each needs a defined slot:
 - **Equilibrium:** initial potentials from the equilibrium chain give zero current at rest; a long rest keeps voltage flat. *Done for the SEI-free cell.*
 - **Against `full_system_sei` with the layer removed:** the SEI-free cell, given the same cell and the same property functions, matches `full_system_sei` run with its layer removed by its parameters (the setting of its own DFN-limit test). This is the main check of the SEI-free cell.
 - **Dilute limit:** the same run matches PyBaMM's DFN after the potential-convention translation, to the tolerance `full_system_sei` reaches (1e-4 V on a 1C discharge).
-- **Against `full_system_sei` with the SEI:** each piece of the SEI is checked against its output as it is added, and at the end the three figures of the paper are reproduced.
+- **Against `full_system_sei` with the SEI:** each piece of the SEI is checked against its output as it is added, and at the end the three figures of the paper are reproduced. *Done; tolerances under step 12.*
 - **Half cell:** recovered as a subcase and compared with the full cell for matching electrode behaviour.
 - **NET regression (deferred):** 1C discharge plus 2 h rest with the fitted LG M50 set from the NET repo, compared with `examples/LGM50_cell02.csv`. The fitted diffusivities came from the wrong Γ (finding 6), so this needs a refit before it can be a test.
 
@@ -170,9 +170,28 @@ Parametrisation is out of scope now but will be done on this library. So:
 
 Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
+12. The three figures of the paper, made with the library (notebook 10, `tests/test_paper_figures.py`; the numbers of the paper code are stored in `tests/data/full_system_sei_figures.npz`). `GrowthLimitedSEI` is model B for a spherical particle, with the parameters of the cell. Stated tolerances for the swap:
+
+    | figure | quantity | paper code | library | tolerance |
+    | --- | --- | --- | --- | --- |
+    | 1 | voltage against PyBaMM's DFN after the first second | 0.062 mV | 0.76 mV on 20 points in each region, 0.40 on 40, 0.22 on 80 | 1 mV on 20 points, first order in the mesh |
+    | 1 | voltage at t = 0 | 0.113 V | 0.112 V | 5 mV |
+    | 1 | electrolyte concentration at 3000 s | 0.05 mol/m³ | 0.05 mol/m³ | 0.1 mol/m³ |
+    | 1 | electrolyte potential against lithium | 0.06 mV | 0.76 mV | 1 mV |
+    | 2 | drift of the total lithium over a month | 2.5e-9 | 1.6e-11 | 1e-9 |
+    | 2 | lithium bound over the month | 20.954 mmol/m² | 20.951 mmol/m² | 5e-4 relative |
+    | 3 | thickness after a year of storage | 136.624 nm | 136.624 nm (1.5e-14 m apart at most) | 1e-11 m |
+    | 3 | model B after a year | 138.428 nm | 138.428 nm (1e-15 m apart) | 1e-12 m |
+    | 3 | largest gap between the two | 1.4 % of the growth | 1.35 % | between 1 and 1.5 % |
+
+    - **Figure 1 is the only one that differs**, by the mesh gap of step 9 (harmonic mean of the conductivity, kept by decision). Figures 2 and 3 are the paper's to plotting accuracy.
+    - **PyBaMM's DFN has 6 points in each particle by default** in 26.12, meant for its spectral particles. On finite volumes it needs the 20 of this library; with 6 it is 11 to 22 mV from both codes.
+    - `GrowthLimitedSEI` is written for the ideal lattice, and holds the layer where it would dissolve. The length L_Da that the script of figure 3 prints (where formation and diffusion limit growth equally, from model A) is not reproduced: the library has no model A.
+    - The month of daily use takes about 35 s; its test is marked `slow`.
+
 **Next steps**, in order, stopping for review after each:
 
-12. Reproduce the three figures of the paper, then make the swap.
+13. The swap, in the paper repository (this repository never edits `docs/refs`): its model, parameter set and `reduced` module become thin wrappers over a pinned version of this library (`FullCellWithSEI`, `from_full_system_sei`, `GrowthLimitedSEI`), and its figure 1 is made on the mesh and with the tolerance above. Needs a tagged release of the library first.
 
 Read, do not copy, the reference code when stuck.
 

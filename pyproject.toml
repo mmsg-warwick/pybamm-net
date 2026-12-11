@@ -31,6 +31,7 @@ Homepage = "https://github.com/mmsg-warwick/homogenised-sei"
 [project.entry-points."models"]
 FullCell = "homogenised_sei.assembly.full_cell:FullCell"
 FullCellWithSEI = "homogenised_sei.assembly.full_cell:FullCellWithSEI"
+GrowthLimitedSEI = "homogenised_sei.assembly.reduced:GrowthLimitedSEI"
 
 [project.entry-points."parameter_sets"]
 Chen2020_NET = "homogenised_sei.parameters.chen2020_net:get_parameter_values"
@@ -50,6 +51,7 @@ build.targets.wheel.packages = ["src/homogenised_sei"]
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
+markers = ["slow: takes more than ten seconds (deselect with -m 'not slow')"]
 
 [tool.ruff]
 src = ["src"]
