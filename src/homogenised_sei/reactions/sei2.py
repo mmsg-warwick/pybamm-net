@@ -1,42 +1,63 @@
-"""The reactions of SEI 2."""
+"""The reactions of SEI 2 and of the full system for spherical particles."""
 
-from ..species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
+from ..species.sei2 import (
+    ACTIVE_MATERIAL,
+    ELECTROLYTE,
+    ELECTRON,
+    INTERCALATED_LITHIUM,
+    LITHIUM_ION,
+    SEI,
+    SEI_PRODUCT,
+    SOLVENT,
+)
 from .reaction import Reaction
 
 #: Intercalation without an SEI: Li+|e + e-|s <=> Li|s. It is the sum of the
 #: reactions "int" and "ion" of Eq. (15), with the SEI between them removed, so
 #: that delta phi = phi_s - phi_e and Theta = f_e(y_e) - f_s(y_s) (Table 2).
-INTERCALATION = Reaction(
+INTERCALATION = Reaction.from_sides(
     "intercalation",
-    reactants=(ELECTROLYTE,),
-    products=(ACTIVE_MATERIAL,),
-    potential_difference=(ACTIVE_MATERIAL, ELECTROLYTE),
+    left=[(LITHIUM_ION, ELECTROLYTE), (ELECTRON, ACTIVE_MATERIAL)],
+    right=[(INTERCALATED_LITHIUM, ACTIVE_MATERIAL)],
+    current=(ACTIVE_MATERIAL, ELECTROLYTE),
 )
 
 #: Intercalation at the inner face of the SEI: Li+|SEI + e-|s <=> Li|s, with
 #: delta phi = phi_s - phi_SEI and Theta = f_SEI(y_SEI) - f_s(y_s).
-SEI_INTERCALATION = Reaction(
+SEI_INTERCALATION = Reaction.from_sides(
     "SEI intercalation",
-    reactants=(SEI,),
-    products=(ACTIVE_MATERIAL,),
-    potential_difference=(ACTIVE_MATERIAL, SEI),
+    left=[(LITHIUM_ION, SEI), (ELECTRON, ACTIVE_MATERIAL)],
+    right=[(INTERCALATED_LITHIUM, ACTIVE_MATERIAL)],
+    current=(ACTIVE_MATERIAL, SEI),
+)
+
+#: Electron transfer at the inner face of the SEI: e-|SEI <=> e-|s, with
+#: delta phi = phi_s - phi_SEI = (R T / F) (delta_g - f_SEI). The electrons of
+#: the active material have no mixing term. It is fast: the potential of the
+#: layer at its inner face follows from it, and its current is a result.
+ELECTRON_TRANSFER = Reaction.from_sides(
+    "electron transfer",
+    left=[(ELECTRON, SEI)],
+    right=[(ELECTRON, ACTIVE_MATERIAL)],
+    current=(ACTIVE_MATERIAL, SEI),
 )
 
 #: Ion transfer at the outer face of the SEI: Li+|e <=> Li+|SEI, with
 #: delta phi = phi_SEI - phi_e and Theta = f_e(y_e) - f_SEI(y_SEI).
-ION_TRANSFER = Reaction(
+ION_TRANSFER = Reaction.from_sides(
     "ion transfer",
-    reactants=(ELECTROLYTE,),
-    products=(SEI,),
-    potential_difference=(SEI, ELECTROLYTE),
+    left=[(LITHIUM_ION, ELECTROLYTE)],
+    right=[(LITHIUM_ION, SEI)],
+    current=(SEI, ELECTROLYTE),
 )
 
-# Two reactions of the SEI cannot be declared yet, because a Reaction knows
-# phases only through the mixing function of their mobile species:
-#
-# * electron transfer at the inner face, e-|s <=> e-|SEI, which is at
-#   equilibrium: the active material takes part through its electrons, which
-#   have no mixing term, so Theta = -f_SEI only;
-# * formation at the outer face, Li+|e + solvent + e-|SEI -> product, whose
-#   Theta = f_e + ln(1 - 2 y_e) + f_SEI has the activity of the free solvent,
-#   a species that is not the mobile one of its phase.
+#: Formation at the outer face of the SEI: Li+|e + solvent + e-|SEI -> product,
+#: with delta phi = phi_SEI - phi_e and
+#: Theta = f_e(y_e) + ln(1 - 2 y_e) + f_SEI(y_SEI), the middle term being the
+#: activity of the free solvent. It runs one way: the layer does not dissolve.
+FORMATION = Reaction.from_sides(
+    "formation",
+    left=[(LITHIUM_ION, ELECTROLYTE), (SOLVENT, ELECTROLYTE), (ELECTRON, SEI)],
+    right=[(SEI_PRODUCT, SEI)],
+    current=(SEI, ELECTROLYTE),
+)

@@ -26,3 +26,21 @@ def overpotential(j, j0, T):
     potentials.
     """
     return 2 * R * T / F * np.arcsinh(j / (2 * j0))
+
+
+#: Sharpness k of :func:`cathodic_gate`, per unit of F eta / (2 R T).
+GATE_SHARPNESS = 100.0
+
+
+def cathodic_gate(eta, T, sharpness=GATE_SHARPNESS):
+    """Smooth switch that is one where the overpotential ``eta`` [V] is
+    negative and zero where it is positive,
+
+        H = (1 - tanh(k F eta / (2 R T))) / 2.
+
+    Multiplying a current density by it makes a reaction one-sided: it can run
+    in the cathodic direction and stop, but not reverse. The product is still
+    exactly zero at equilibrium. The switch is 2 R T / (k F) wide in eta,
+    0.5 mV at room temperature for the default sharpness.
+    """
+    return (1 - np.tanh(sharpness * F * eta / (2 * R * T))) / 2

@@ -290,3 +290,15 @@ def test_register_rejects_duplicates():
 def test_mixing_function_is_abstract():
     with pytest.raises(TypeError):
         MixingFunction()
+
+
+def test_species_log_activities():
+    y = np.array([0.05, 0.2])
+    # the free solvent of the solvation mixture, whatever the solvation number
+    for kappa in (0.0, 4.0):
+        declared = SolvationMixture(kappa).species_log_activities(y)
+        assert set(declared) == {"solvent"}
+        np.testing.assert_allclose(declared["solvent"], np.log(1 - 2 * y))
+    # the other mixing functions declare none
+    assert LatticeGas(1.0).species_log_activities(y) == {}
+    assert RedlichKister(A=[1.0]).species_log_activities(y) == {}

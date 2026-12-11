@@ -27,6 +27,7 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [03-full-cell](examples/03-full-cell.ipynb) | the SEI-free full cell, lithium conservation, kinetics, pluggable rules and mixing functions |
 | [04-experiments](examples/04-experiments.ipynb) | constant current, voltage and power steps, and rests |
 | [05-measured-properties-and-dfn](examples/05-measured-properties-and-dfn.ipynb) | measured property functions, the comparison with PyBaMM's DFN, potentials against lithium |
+| [06-reactions](examples/06-reactions.ipynb) | declaring reactions over species, equilibrium potentials, the reactions of the SEI, one-sided kinetics |
 
 ## Install
 

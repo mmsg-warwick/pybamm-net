@@ -49,6 +49,12 @@ class MixingFunction(ABC):
         """Activity exp(f(y)), relative to the reference state g_k."""
         return np.exp(self.f(y))
 
+    def species_log_activities(self, y) -> dict[str, Any]:
+        """Logarithm of the activity of species that do not share the occupancy
+        y, under their names, for the reactions that involve them. None by
+        default."""
+        return {}
+
 
 _REGISTRY: dict[str, type[MixingFunction]] = {}
 
@@ -125,6 +131,11 @@ class SolvationMixture(MixingFunction):
 
     def Gamma(self, y):
         return 1 + 2 * self.kappa * y / (1 - 2 * y)
+
+    def species_log_activities(self, y):
+        """The free solvent has the activity 1 - 2 y, whatever the solvation
+        number (SEI 2, below Table 2)."""
+        return {"solvent": np.log(1 - 2 * y)}
 
 
 def _polynomial(coefficients, u):

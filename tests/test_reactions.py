@@ -7,15 +7,26 @@ from homogenised_sei.constitutive.thermodynamics import F, R
 from homogenised_sei.reactions import (
     Reaction,
     butler_volmer,
+    cathodic_gate,
     gibbs_energy_from_ocp,
+    log_activities,
     overpotential,
 )
 from homogenised_sei.reactions.sei2 import (
+    ELECTRON_TRANSFER,
+    FORMATION,
     INTERCALATION,
     ION_TRANSFER,
     SEI_INTERCALATION,
 )
-from homogenised_sei.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
+from homogenised_sei.species.sei2 import (
+    ACTIVE_MATERIAL,
+    ELECTROLYTE,
+    ELECTRON,
+    INTERCALATED_LITHIUM,
+    LITHIUM_ION,
+    SEI,
+)
 
 T = 298.15
 
@@ -114,13 +125,93 @@ def test_reaction_rejects_phases_it_does_not_involve():
         INTERCALATION.potential_across(SEI, 0.0, 1.0)
 
 
-def test_reaction_accepts_lists():
+def test_stoichiometry_and_sides_are_the_same_reaction():
+    stoichiometry = {
+        (LITHIUM_ION, ELECTROLYTE): -1,
+        (ELECTRON, ACTIVE_MATERIAL): -1,
+        (INTERCALATED_LITHIUM, ACTIVE_MATERIAL): +1,
+    }
     reaction = Reaction(
-        "r", [ELECTROLYTE], [ACTIVE_MATERIAL], [ACTIVE_MATERIAL, ELECTROLYTE]
+        "intercalation", stoichiometry, current=[ACTIVE_MATERIAL, ELECTROLYTE]
     )
-    assert reaction == Reaction(
-        "r", (ELECTROLYTE,), (ACTIVE_MATERIAL,), (ACTIVE_MATERIAL, ELECTROLYTE)
+    assert reaction == INTERCALATION
+    assert reaction.phases == (ELECTROLYTE, ACTIVE_MATERIAL)
+    assert hash(reaction) == hash(INTERCALATION)
+
+
+def test_declarations_are_checked():
+    lithium = (INTERCALATED_LITHIUM, ACTIVE_MATERIAL)
+    ion = (LITHIUM_ION, ELECTROLYTE)
+    electron = (ELECTRON, ACTIVE_MATERIAL)
+    pair = (ACTIVE_MATERIAL, ELECTROLYTE)
+    with pytest.raises(ValueError, match="does not conserve charge"):
+        Reaction.from_sides("r", [ion], [lithium], pair)
+    with pytest.raises(ValueError, match="is not a species of phase"):
+        Reaction.from_sides("r", [ion, (ELECTRON, ELECTROLYTE)], [lithium], pair)
+    with pytest.raises(ValueError, match="does not move charge between"):
+        Reaction.from_sides("r", [ion, electron], [lithium], (ACTIVE_MATERIAL, SEI))
+    with pytest.raises(ValueError, match="twice"):
+        Reaction.from_sides("r", [ion, electron], [lithium, electron], pair)
+    with pytest.raises(ValueError, match="two different phases"):
+        Reaction.from_sides("r", [ion, electron], [lithium], (SEI, SEI))
+
+
+@pytest.mark.parametrize(
+    "reaction",
+    [INTERCALATION, SEI_INTERCALATION, ELECTRON_TRANSFER, ION_TRANSFER, FORMATION],
+)
+def test_direction_of_writing_does_not_matter(reaction):
+    """Written the other way round, with the Gibbs energy of that direction, a
+    reaction has the same equilibrium potential and the same fluxes."""
+    backwards = Reaction(
+        "backwards",
+        tuple((species, phase, -nu) for species, phase, nu in reaction.stoichiometry),
+        reaction.current,
     )
+    assert backwards.charge_number == -reaction.charge_number
+    f = {ACTIVE_MATERIAL.name: -1.3, ELECTROLYTE.name: -2.6, SEI.name: 0.4}
+    delta_g, j = 1.7, 2.0
+    assert backwards.equilibrium_potential(-delta_g, f, T) == pytest.approx(
+        reaction.equilibrium_potential(delta_g, f, T)
+    )
+    for phase in reaction.phases:
+        try:
+            flux = reaction.outward_flux(phase, j)
+        except ValueError:
+            continue
+        assert backwards.outward_flux(phase, j) == pytest.approx(flux)
+
+
+def test_log_activities_of_a_phase():
+    y = 0.07
+    liquid = SolvationMixture(4.0)
+    terms = log_activities(ELECTROLYTE, liquid, y)
+    # the ion and the anion share the occupancy; the solvent is declared
+    assert terms == {
+        "Li+": liquid.f(y),
+        "anion": liquid.f(y),
+        "solvent": pytest.approx(np.log(1 - 2 * y)),
+    }
+    # nothing is declared for the electrons or the lattice of an active material
+    solid = LatticeGas(1.2)
+    assert log_activities(ACTIVE_MATERIAL, solid, 0.3) == {
+        "lattice": 0.0,
+        "e-": 0.0,
+        "Li": solid.f(0.3),
+    }
+    # in the SEI the ion and the electron both have its mixing function
+    layer = LatticeGas()
+    assert log_activities(SEI, layer, 0.5) == {
+        "SEI product": 0.0,
+        "Li+": layer.f(0.5),
+        "e-": layer.f(0.5),
+    }
+
+
+def test_log_activities_accept_symbols():
+    y = pybamm.Variable("y")
+    terms = log_activities(ELECTROLYTE, SolvationMixture(4.0), y)
+    assert all(isinstance(term, pybamm.Symbol) for term in terms.values())
 
 
 def test_gibbs_energy_from_ocp_recovers_the_open_circuit_potential():
@@ -185,3 +276,87 @@ def test_sei_reactions_move_lithium_through_the_layer():
     assert ION_TRANSFER.outward_flux(ELECTROLYTE, j) == pytest.approx(-j / F)
     assert SEI_INTERCALATION.outward_current(ACTIVE_MATERIAL, j) == j
     assert ION_TRANSFER.outward_current(ELECTROLYTE, j) == -j
+
+
+def sei_terms(y_s=0.8, y_e=0.07, y_sei=0.4):
+    """The species of the three phases around an SEI, with a lattice-gas
+    particle."""
+    return {
+        ACTIVE_MATERIAL.name: log_activities(ACTIVE_MATERIAL, LatticeGas(1.2), y_s),
+        ELECTROLYTE.name: log_activities(ELECTROLYTE, SolvationMixture(4.0), y_e),
+        SEI.name: log_activities(SEI, LatticeGas(), y_sei),
+    }
+
+
+def test_electron_transfer_fixes_the_potential_of_the_layer():
+    """full_system_sei, eq:sei_potential:
+    phi_SEI = phi_s - (R T / F) (delta_g_elec - f_SEI), and nothing of the
+    particle's lithium enters."""
+    dg_elec, phi_s, y_sei = 9.0, 0.1, 0.4
+    f_sei = LatticeGas().f(y_sei)
+    for y_s in (0.2, 0.8):
+        U = ELECTRON_TRANSFER.equilibrium_potential(dg_elec, sei_terms(y_s), T)
+        assert pytest.approx(R * T / F * (dg_elec - f_sei)) == U
+        phi_sei = ELECTRON_TRANSFER.potential_across(ACTIVE_MATERIAL, phi_s, U)
+        assert phi_sei == pytest.approx(phi_s - R * T / F * (dg_elec - f_sei))
+
+
+def test_formation_has_the_activity_of_the_free_solvent():
+    """full_system_sei, eq:equilibrium:
+    U_form = (R T / F) (-delta_g_form + f_e + ln(1 - 2 y_e) + f_SEI)."""
+    dg_form, y_e, y_sei = -4.0, 0.07, 0.4
+    U = FORMATION.equilibrium_potential(dg_form, sei_terms(y_e=y_e, y_sei=y_sei), T)
+    expected = (
+        -dg_form
+        + SolvationMixture(4.0).f(y_e)
+        + np.log(1 - 2 * y_e)
+        + LatticeGas().f(y_sei)
+    )
+    assert pytest.approx(R * T / F * expected) == U
+    # without the species of the electrolyte the solvent cannot be counted
+    by_phase = {ELECTROLYTE.name: SolvationMixture(4.0).f(y_e), SEI.name: 0.0}
+    assert FORMATION.mixing_term(by_phase) != pytest.approx(expected + dg_form)
+
+
+def test_formation_takes_lithium_from_the_electrolyte_and_none_from_the_layer():
+    j = -2.0  # the layer grows on a cathodic current
+    assert FORMATION.outward_flux(ELECTROLYTE, j) == pytest.approx(-j / F)
+    assert FORMATION.outward_current(SEI, j) == j
+    with pytest.raises(ValueError, match="does not exchange with 'SEI'"):
+        FORMATION.outward_flux(SEI, j)
+
+
+def test_outer_reactions_balance_where_the_paper_says():
+    """full_system_sei, eq:eta_int: ion transfer and formation are at
+    equilibrium together when
+    2 f_SEI = delta_g_form - delta_g_ion - ln(1 - 2 y_e)."""
+    dg_ion, dg_form, y_e = -3.0, -4.0, 0.07
+    two_f = dg_form - dg_ion - np.log(1 - 2 * y_e)
+    y_eq = 1 / (1 + np.exp(-two_f / 2))  # the lattice gas inverted
+    terms = sei_terms(y_e=y_e, y_sei=y_eq)
+    assert FORMATION.equilibrium_potential(dg_form, terms, T) == pytest.approx(
+        ION_TRANSFER.equilibrium_potential(dg_ion, terms, T)
+    )
+
+
+# One-sided kinetics -------------------------------------------------------------
+
+
+def test_cathodic_gate_makes_a_reaction_one_sided():
+    eta = np.array([-0.2, -0.01, 0.0, 0.01, 0.2])
+    gate = cathodic_gate(eta, T)
+    np.testing.assert_allclose(gate, [1, 1, 0.5, 0, 0], atol=1e-12)
+    j = butler_volmer(1.5, eta, T) * gate
+    assert j[2] == 0  # still exactly at equilibrium
+    np.testing.assert_allclose(j[:2], butler_volmer(1.5, eta[:2], T), rtol=1e-12)
+    np.testing.assert_allclose(j[3:], 0, atol=1e-12)
+    assert np.all(j <= 0)
+
+
+def test_cathodic_gate_width_and_symbols():
+    width = 2 * R * T / (100.0 * F)
+    assert cathodic_gate(width, T) == pytest.approx((1 - np.tanh(1)) / 2)
+    assert cathodic_gate(width / 10, T, sharpness=10.0) == pytest.approx(
+        (1 - np.tanh(0.01)) / 2
+    )
+    assert isinstance(cathodic_gate(pybamm.Variable("eta"), T), pybamm.Symbol)

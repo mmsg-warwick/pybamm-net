@@ -4,8 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..constitutive import MixingFunction
 from ..constitutive.thermodynamics import F, R
-from ..species import Phase
+from ..species import Phase, Species
 
 
 def gibbs_energy_from_ocp(U_ref, f_e_ref, T):
@@ -33,60 +34,154 @@ def gibbs_energy_from_ocp(U_ref, f_e_ref, T):
     return f_e_ref - F * U_ref / (R * T)
 
 
+def log_activities(phase: Phase, mixing: MixingFunction, y) -> dict[str, Any]:
+    """Logarithm of the activity of each species of ``phase`` at occupancy
+    ``y``, under the name of the species: what a reaction needs to know about
+    the phase.
+
+    The species that share the occupancy of the phase, the mobile one and those
+    tied to it by electroneutrality, have the mixing function f(y). Any other
+    has what the mixing function declares for it in ``species_log_activities``
+    and zero otherwise: electrons in an active material, a solid product.
+    """
+    declared = mixing.species_log_activities(y)
+    shared = {species.name: mixing.f(y) for species in phase.reduced}
+    return {species.name: 0.0 for species in phase.species} | declared | shared
+
+
 @dataclass(frozen=True)
 class Reaction:
-    """A reaction on the interface between two phases, written in the reduction
-    direction; its current density j is anodic-positive.
+    """A reaction on the interface between two phases,
+
+        sum_i nu_i A_i = 0,
+
+    with each A_i a species in a phase and nu_i negative on the left-hand side
+    and positive on the right. It may be written in either direction: the
+    charges of the species say how it couples to the current, and the Gibbs
+    energy given to :meth:`equilibrium_potential` is that of the reaction as
+    written.
 
     Parameters
     ----------
     name
         Name of the reaction.
-    reactants, products
-        Phases whose mobile lithium species the reaction consumes and produces,
-        when it runs in the reduction direction.
-    potential_difference
-        The two phases (a, b) whose potentials drive the reaction, as
-        delta phi = phi_a - phi_b. A positive j is a current from a to b.
+    stoichiometry
+        The coefficient nu of each (species, phase).
+    current
+        The two phases (a, b) between which the reaction moves charge. The
+        current density j of the reaction is positive from a to b, and it is
+        driven by delta phi = phi_a - phi_b. In this library a is the phase on
+        the side of the active material, so that j is anodic-positive.
     """
 
     name: str
-    reactants: tuple[Phase, ...]
-    products: tuple[Phase, ...]
-    potential_difference: tuple[Phase, Phase]
+    stoichiometry: tuple[tuple[Species, Phase, int], ...]
+    current: tuple[Phase, Phase]
 
     def __post_init__(self):
-        object.__setattr__(self, "reactants", tuple(self.reactants))
-        object.__setattr__(self, "products", tuple(self.products))
-        object.__setattr__(
-            self, "potential_difference", tuple(self.potential_difference)
+        stoichiometry = self.stoichiometry
+        if isinstance(stoichiometry, Mapping):
+            stoichiometry = tuple(
+                (species, phase, nu) for (species, phase), nu in stoichiometry.items()
+            )
+        stoichiometry = tuple(tuple(term) for term in stoichiometry)
+        object.__setattr__(self, "stoichiometry", stoichiometry)
+        object.__setattr__(self, "current", tuple(self.current))
+        if len(self.current) != 2 or self.current[0] == self.current[1]:
+            msg = f"Reaction {self.name!r} needs two different phases for its current"
+            raise ValueError(msg)
+        if len({(species, phase) for species, phase, _ in stoichiometry}) != len(
+            stoichiometry
+        ):
+            msg = f"Reaction {self.name!r} lists a species of a phase twice"
+            raise ValueError(msg)
+        gained: dict[Phase, int] = {}
+        for species, phase, nu in stoichiometry:
+            if species not in phase.species:
+                msg = (
+                    f"Reaction {self.name!r}: {species.name!r} is not a species "
+                    f"of phase {phase.name!r}"
+                )
+                raise ValueError(msg)
+            gained[phase] = gained.get(phase, 0) + nu * species.charge
+        if sum(gained.values()) != 0:
+            msg = (
+                f"Reaction {self.name!r} does not conserve charge: it creates "
+                f"{sum(gained.values()):+d}"
+            )
+            raise ValueError(msg)
+        a, b = self.current
+        elsewhere = [p.name for p, q in gained.items() if q != 0 and p not in (a, b)]
+        if elsewhere or gained.get(a, 0) == 0:
+            msg = (
+                f"Reaction {self.name!r} does not move charge between "
+                f"{a.name!r} and {b.name!r} alone"
+            )
+            raise ValueError(msg)
+
+    @classmethod
+    def from_sides(cls, name: str, left, right, current) -> "Reaction":
+        """A reaction with unit coefficients from its two sides, each a list of
+        (species, phase): left <=> right."""
+        stoichiometry = [(species, phase, -1) for species, phase in left]
+        stoichiometry += [(species, phase, +1) for species, phase in right]
+        return cls(name, tuple(stoichiometry), current)
+
+    @property
+    def phases(self) -> tuple[Phase, ...]:
+        """The phases whose species take part."""
+        return tuple(dict.fromkeys(phase for _, phase, _ in self.stoichiometry))
+
+    @property
+    def charge_number(self) -> int:
+        """Charge that the first phase of ``current`` gains each time the
+        reaction runs as written, in units of F. A positive current density j
+        therefore runs the reaction at the rate -j / (charge_number F)."""
+        a = self.current[0]
+        return sum(
+            nu * species.charge
+            for species, phase, nu in self.stoichiometry
+            if phase == a
         )
 
     def mixing_term(self, f: Mapping[str, Any]):
-        """Theta: the mixing functions of the reactants minus those of the
-        products, each given under the name of its phase."""
+        """Theta = -sum_i nu_i ln a_i: the left-hand side minus the right.
+
+        ``f`` holds, under the name of each phase, either the logarithms of the
+        activities of its species by name, as :func:`log_activities` gives
+        them, or the mixing function f(y) of the phase alone, which is then
+        taken for the species that share its occupancy and zero for the rest.
+        """
         theta = 0.0
-        for phase in self.reactants:
-            theta = theta + f[phase.name]
-        for phase in self.products:
-            theta = theta - f[phase.name]
+        for species, phase, nu in self.stoichiometry:
+            of_phase = f[phase.name]
+            if isinstance(of_phase, Mapping):
+                term = of_phase[species.name]
+            elif species in phase.reduced:
+                term = of_phase
+            else:
+                continue
+            theta = theta - nu * term
         return theta
 
     def equilibrium_potential(self, delta_g, f: Mapping[str, Any], T):
-        """U = (R T / F) (-delta_g + Theta) [V], Eq. (18)."""
-        return R * T / F * (-delta_g + self.mixing_term(f))
+        """U = (R T / (n F)) (-delta_g + Theta) [V], with n the charge number:
+        Eq. (18) for n = 1. ``delta_g`` is the Gibbs energy of the reaction as
+        written, in units of R T."""
+        return R * T / (self.charge_number * F) * (-delta_g + self.mixing_term(f))
 
     def overpotential(self, phi: Mapping[str, Any], U):
         """eta = delta phi - U [V], with the potentials given under the names
         of their phases."""
-        a, b = self.potential_difference
+        a, b = self.current
         return phi[a.name] - phi[b.name] - U
 
     def potential_across(self, phase: Phase, phi, U):
         """Potential of the other phase when the reaction is at equilibrium
         and ``phase`` is at ``phi``. Walking a chain of reactions with this
-        gives consistent initial potentials."""
-        a, b = self.potential_difference
+        gives consistent initial potentials, and it is the whole of a reaction
+        that is fast enough to stay at equilibrium."""
+        a, b = self.current
         if phase == a:
             return phi - U
         if phase == b:
@@ -96,17 +191,20 @@ class Reaction:
 
     def outward_flux(self, phase: Phase, j):
         """Molar flux of the mobile species leaving ``phase`` through the
-        interface [mol.m-2.s-1] (Eqs. 16 and 19): the reaction runs at the rate
-        -j / F in the reduction direction."""
-        count = self.products.count(phase) - self.reactants.count(phase)
+        interface [mol.m-2.s-1] (Eqs. 16 and 19)."""
+        count = sum(
+            nu
+            for species, of_phase, nu in self.stoichiometry
+            if of_phase == phase and species == phase.mobile
+        )
         if count == 0:
             msg = f"Reaction {self.name!r} does not exchange with {phase.name!r}"
             raise ValueError(msg)
-        return count * j / F
+        return count * j / (self.charge_number * F)
 
     def outward_current(self, phase: Phase, j):
         """Current density leaving ``phase`` through the interface [A.m-2]."""
-        a, b = self.potential_difference
+        a, b = self.current
         if phase == a:
             return j
         if phase == b:

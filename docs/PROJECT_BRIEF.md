@@ -148,19 +148,20 @@ Parametrisation is out of scope now but will be done on this library. So:
 
 10. SEI design probe against `full_system_sei`. Declared with the layers as they are: the SEI phase, intercalation at the inner face and ion transfer at the outer face (their equilibrium potentials are the paper's, and in series they are intercalation without SEI). The SEI's transport is the two-carrier closure already there. Not expressible, and so the work of step 11: electron transfer and formation (a reaction knows phases only through their mobile species), a reaction at equilibrium, one-sided kinetics, the potential drop across the layer, storage that changes in time, the shell domain, and growth.
 
+11a. Reactions over species (first piece of step 11). A `Reaction` is a signed stoichiometry over (species, phase) with the pair of phases its current runs between; `from_sides` writes it as two sides. Charge conservation is checked, and the charge number is derived, so a reaction can be written in either direction with the Gibbs energy of that direction. Species that share the occupancy of their phase have its mixing function; others have what the mixing function declares (the solvation mixture declares its free solvent, ln(1 − 2yₑ)). All five reactions of the paper are declared, with the equilibrium potentials of the paper. `cathodic_gate` makes a reaction one-sided.
+
 Example notebooks for each feature are in `examples/`, saved with their outputs and run by `uv run pytest --nbmake examples`.
 
 **Next steps**, in order, stopping for review after each:
 
 11. The SEI, piece by piece, each checked against `full_system_sei`. The order follows what the probe of step 10 found missing, lowest layer first:
-    1. **Reactions over species** (layer 4). A `Reaction` lists the species it consumes and produces, not phases. A species that shares the occupancy of its phase contributes the mixing function; any other contributes a declared activity (none for electrons in the active material, ln(1 − 2yₑ) for the free solvent, declared by the solvation mixture). This gives electron transfer and formation. Also: a reaction held at equilibrium, whose current is a result, and one-sided kinetics with a smooth gate.
-    2. **Potential drop across a layer** (layer 3): Δφ = −∫ i/σ ds − (RT/F)(2t − 1)[f], from the two-carrier closure, and the transference number of a conductor with no cross coefficient.
-    3. **Storage that changes in time** (layer 2): a `Balance` with a storage weight w(x, t) and its rate, rhs = (−∇·G − y ∂w/∂t)/w. One change serves the electrolyte with falling porosity (the "salt displaced" term of the paper is y ∂ε/∂t) and the shell.
-    4. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces.
-    5. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
-    6. **Assembly** (layer 5): the negative electrode with the layer, the outer-face unknown u, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, SEI parameter names.
+    1. **Potential drop across a layer** (layer 3), written explicitly and not as a charge balance on the shell (decided): Δφ = −∫ i/σ ds − (RT/F)(2t − 1)[f], from the two-carrier closure, and the transference number of a conductor with no cross coefficient.
+    2. **Storage that changes in time** (layer 2): a `Balance` with a storage weight w(x, t) and its rate, rhs = (−∇·G − y ∂w/∂t)/w. One change serves the electrolyte with falling porosity (the "salt displaced" term of the paper is y ∂ε/∂t) and the shell.
+    3. **Shell domain** (layer 1): a layer of thickness L(x, t) on a particle, mapped to ξ ∈ (0, 1): its metric r = ζ + ξL, the weight L r², gradients scaled by 1/L, the flux of the moving grid −ξ L̇ r² c, and the areas of its two faces.
+    4. **Growth** (layers 2 and 4): a reaction that makes an immobile product moves a face, L̇ = −V j/F. From it follow the outer specific area, the porosity, the lithium bound in the product, and the pore-closure event. `Conservation.total` counts the bound lithium.
+    5. **Assembly** (layer 5): the negative electrode with the layer, the outer-face unknown u, initial conditions from the equilibrium chain, the four Gibbs energies from a reference state, and NET-style names for the SEI parameters (decided), translated from the paper code's by `from_full_system_sei`.
 
-    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1 to 4); the stored reference of step 9 with the layer switched off (after 6); then growth at rest and on cycling against the paper code.
+    Checks along the way: a fixed layer with fast kinetics is the SEI-free cell (after 1 to 3); the stored reference of step 9 with the layer switched off (after 5); then growth at rest and on cycling against the paper code.
 12. Reproduce the three figures of the paper, then make the swap.
 
 Read, do not copy, the reference code when stuck.
