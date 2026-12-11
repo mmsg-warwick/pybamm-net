@@ -360,3 +360,63 @@ def test_cathodic_gate_width_and_symbols():
         (1 - np.tanh(0.01)) / 2
     )
     assert isinstance(cathodic_gate(pybamm.Variable("eta"), T), pybamm.Symbol)
+
+
+# A chemical potential that is not the mixing function ----------------------------
+
+
+def test_log_activities_take_a_chemical_potential():
+    solid, y = LatticeGas(-4.5), 0.3
+    terms = log_activities(ACTIVE_MATERIAL, solid, y, chemical_potential=0.123)
+    # only the species that share the occupancy have it
+    assert terms == {"lattice": 0.0, "e-": 0.0, "Li": 0.123}
+    # what the mixing function declares is still taken at the occupancy
+    liquid = SolvationMixture(4.0)
+    terms = log_activities(ELECTROLYTE, liquid, 0.07, chemical_potential=0.5)
+    assert terms == {
+        "Li+": 0.5,
+        "anion": 0.5,
+        "solvent": pytest.approx(np.log(1 - 0.14)),
+    }
+
+
+def test_chemical_potential_without_gradient_energy_changes_nothing():
+    # with l = 0 the chemical potential is f(y), and the reaction is the same
+    solid, liquid = LatticeGas(-4.5), SolvationMixture(4.0)
+    y_s, y_e, delta_g = 0.3, 0.07, -150.0
+    present = INTERCALATION.equilibrium_potential(
+        delta_g,
+        {
+            ACTIVE_MATERIAL.name: log_activities(ACTIVE_MATERIAL, solid, y_s),
+            ELECTROLYTE.name: log_activities(ELECTROLYTE, liquid, y_e),
+        },
+        T,
+    )
+    new = INTERCALATION.equilibrium_potential(
+        delta_g,
+        {
+            ACTIVE_MATERIAL.name: log_activities(
+                ACTIVE_MATERIAL, solid, y_s, chemical_potential=solid.f(y_s)
+            ),
+            ELECTROLYTE.name: log_activities(ELECTROLYTE, liquid, y_e),
+        },
+        T,
+    )
+    assert new == present
+
+
+def test_equilibrium_potential_follows_the_surface_chemical_potential():
+    # a unit of R T in mu lowers the equilibrium potential by R T / F
+    solid, liquid = LatticeGas(-4.5), SolvationMixture(4.0)
+
+    def potential(mu):
+        f = {
+            ACTIVE_MATERIAL.name: log_activities(
+                ACTIVE_MATERIAL, solid, 0.3, chemical_potential=mu
+            ),
+            ELECTROLYTE.name: log_activities(ELECTROLYTE, liquid, 0.07),
+        }
+        return INTERCALATION.equilibrium_potential(-150.0, f, T)
+
+    assert potential(1.0) - potential(0.0) == pytest.approx(-R * T / F)
+    assert isinstance(potential(pybamm.Variable("mu")), pybamm.Symbol)
