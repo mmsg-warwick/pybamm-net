@@ -78,6 +78,160 @@ There are two codes, with different jobs.
 
 Dependency runs strictly downward: assembly knows reactions, reactions know constitutive and species, nothing below knows the model above.
 
+## API design (decided Dec 16, 2026)
+
+This section is the target of the redesign of the user-facing API. It is not implemented yet: the code is as described in the steps below and in `docs/API_SUMMARY.md`. Where it disagrees with the design principles or the architecture above, this section wins; the points it replaces are listed at its end. All class and argument names here are provisional.
+
+**Philosophy.** What is not arguable (conservation) is built in. What is arguable (constitutive laws, approximations) is specified. Everything is built consistently from there.
+
+**Users.** Two kinds. Basic users take a prebuilt model with a parameter set and run simulations. Advanced users build models from the blocks below; the blocks must be general enough for other chemistries (solid electrolytes, gas generation, lithium-sulfur, sodium-ion). No backwards compatibility is owed to the current API.
+
+**Definition and representation.** A model definition is independent of the backend and of the scale at which the geometry is resolved, so that the same definition could later be solved on a resolved 3D geometry. Nothing in the definition mentions scales, volume fractions or PyBaMM. Everything that belongs to the homogenised picture is in the representation, of which only one is implemented: the 1D stack of porous layers with spherical particles.
+
+**The six steps.**
+
+1. **Regions.** The places that exist (negative particles, positive particles, pores, a layer), with no shape, size or scale.
+2. **Species and phases.** A phase is the set of species that share a region. Every species is declared, including immobile ones such as the host lattice and the SEI product, with its charge. Declaring a species gives it a balance, ∂n/∂t + ∇·N = r; nothing else is assumed at this step.
+3. **Couplings.** Reactions, written as equations (see below).
+4. **Constitutive.** Laws per phase, kinetics per reaction.
+5. **Representation.** How the regions are realised, and what sits on what.
+6. **Build**, which gives a PyBaMM model. Parameter values are passed afterwards, at the simulation, as in PyBaMM, so that one built model runs with any parameter set.
+
+**What is derived, and never written by the user.**
+
+- The balance of each species; its flux comes from the laws of its phase and its source from the reactions.
+- The charge balance of a phase: under electroneutrality it is the charge-weighted sum of its species balances.
+- The interface of a reaction, from the phases in it. The user states only what the representation cannot deduce, such as which particles a layer sits on.
+- Whether an exchange is a boundary condition or a volumetric source, from the representation.
+- The growth of a layer, from the balance of its immobile species and incompressibility.
+- Initial conditions, events on the domains of the mixing functions, output variables, and the names of parameters.
+
+There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBalance` written by the user.
+
+**Balances per species, laws per phase.** The chemical potential of a species is a derivative of the free energy of its mixture, the Onsager matrix couples the fluxes of the species of a phase, and the constraints relate species of a phase. So a species carries a balance only, a phase carries the free energy and the transport, and a reaction carries the kinetics.
+
+**Slots.** The laws of a phase fill a fixed set of slots, each exactly once:
+
+| Slot | Examples |
+| --- | --- |
+| mixing | `LatticeGas`, `SolvationMixture`, `RedlichKister` |
+| mechanics | `Incompressible` |
+| charge | `Electroneutral` |
+| transport | `LatticeDiffusion`, `Conduction`, `TwoCarrierTransport` |
+
+- Incompressibility and electroneutrality are arguable, so they are stated, per phase. Only these two choices are implemented; any other raises an error at build.
+- `defaults=` is shorthand: it fills a slot only where a phase left it empty, and a phase's own choice wins. A slot left empty by both is an error. Internally there is one form, per phase, and a built model can print the resolved laws of each phase.
+- Transport laws name the species they move, since a phase has no single "mobile" species.
+
+**Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation.
+
+| Phase | Electroneutrality gives | Incompressibility gives | Unknowns left |
+| --- | --- | --- | --- |
+| active material | electrons match the lattice | lattice fills the sites | y of Li, potential |
+| electrolyte | anion matches Li⁺ | solvent fills the rest | y of Li⁺, potential |
+| SEI | electrons match Li⁺ | product fills the layer | y of Li⁺, potential, thickness |
+
+**Reactions.** A reaction is an equation over species in phases, with `>>` between its sides and `*` for stoichiometric coefficients.
+
+- `>>` only sets which direction counts as positive. Whether a reaction runs both ways is a kinetic choice (step 4), not part of the reaction.
+- A reaction may be written in either direction and gives the same model. The convention is the anodic direction, so that a positive rate is a positive current, but it is not enforced.
+- **Parameters are tied to the direction as written**, and this must be documented wherever a user meets it. Turning an equation round changes the sign of the rate, of the reaction's Gibbs energy and of its driving force, and swaps what is "forward" in its kinetics (the transfer coefficients of Butler-Volmer, the direction of a one-way law); an exchange-current density is unchanged. So the build must show, next to the parameters of a reaction, the equation they are for, and a parameter set must state it too.
+- From the equation the build derives the source in each species balance, the current through the interface, the driving force (the sum of coefficient times chemical potential) and the interface.
+- Conservation of charge by the equation is checked when it is declared.
+
+**What the representation holds.** The shapes (layers of the stack, spherical particles, shells), the effective-property rule, the species taken as uniform within a particle (the electrons), specific areas and volume fractions, and the fixed coordinate of a growing layer. Parameters therefore come in two groups, both with generated names: physical ones, from the phases and their laws, and geometric ones, from the representation. A name that PyBaMM already has for the same quantity is kept; otherwise the names follow non-equilibrium thermodynamics.
+
+**Target script: the cell.**
+
+```python
+import pybamm
+import pybamm_net as net
+
+# 1. Regions
+negative_particles = net.Region("negative particles")
+positive_particles = net.Region("positive particles")
+pores = net.Region("pores")
+
+# 2. Species and phases
+lattice, Li, e = net.Species("lattice", charge=1), net.Species("Li"), net.Species("e-", charge=-1)
+solvent, Li_ion, anion = net.Species("solvent"), net.Species("Li+", charge=1), net.Species("anion", charge=-1)
+
+graphite = net.Phase("graphite", negative_particles, [lattice, Li, e])
+nmc = net.Phase("NMC", positive_particles, [lattice, Li, e])
+electrolyte = net.Phase("electrolyte", pores, [solvent, Li_ion, anion])
+
+# 3. Couplings, in the anodic direction
+intercalation_n = net.Reaction("negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e])
+intercalation_p = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e])
+
+# 4. Constitutive
+laws = net.Constitutive(
+    {
+        graphite: [net.LatticeGas(), net.LatticeDiffusion(Li), net.Conduction(e)],
+        nmc: [net.RedlichKister(), net.LatticeDiffusion(Li), net.Conduction(e)],
+        electrolyte: [net.SolvationMixture(), net.TwoCarrierTransport(Li_ion, anion)],
+        intercalation_n: net.ButlerVolmer(),
+        intercalation_p: net.ButlerVolmer(),
+    },
+    defaults=[net.Incompressible(), net.Electroneutral()],
+)
+
+model = net.Model(
+    phases=[graphite, nmc, electrolyte],
+    reactions=[intercalation_n, intercalation_p],
+    constitutive=laws,
+    terminals=(graphite[e], nmc[e]),
+)
+
+# 5. Representation
+representation = net.PorousStack(
+    layers=["negative electrode", "separator", "positive electrode"],
+    pores=pores,
+    spheres={negative_particles: "negative electrode", positive_particles: "positive electrode"},
+    effective=net.Bruggeman(),
+    uniform_in_particle=[e],
+)
+
+# 6. Build, then PyBaMM
+simulation = pybamm.Simulation(model.build(representation), parameter_values=values, experiment=experiment)
+```
+
+**Target script: adding the SEI.** The test of the design is that the layer is an addition to the script above.
+
+```python
+layer = net.Region("SEI")
+product = net.Species("SEI product")
+sei = net.Phase("SEI", layer, [product, Li_ion, e])
+
+# These four replace negative intercalation
+inner_intercalation = net.Reaction("SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e])
+electron_transfer = net.Reaction("electron transfer", sei[e] >> graphite[e])
+ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
+formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e])
+
+# Laws: the SEI phase gets a mixing function and a transport law, each
+# reaction its kinetics, with a one-way law for formation.
+
+representation = net.PorousStack(..., shells={layer: negative_particles})
+```
+
+**Prebuilt models** (`FullCell`, `FullCellWithSEI`) become functions that return such a definition with a default representation and parameter set.
+
+**Open points.**
+
+- The charge of the lattice (+1 above, so that electroneutrality of the active material is a statement about declared species; the current code gives it none). To be checked against the theory.
+- The notation for terminals, `terminals=(graphite[e], nmc[e])`: kept for now, not liked.
+- A simpler way to assemble a cell from components (electrodes, separator, layers): postponed.
+- Shortcuts for declaring species and for common sets of laws: later.
+- Interfaces between a neutral and a non-neutral phase, and between phases with different mechanics: not designed.
+- Whether PR #1 (phase separation) is merged before the redesign or ported after it.
+
+**What this replaces above.**
+
+- Design principle 3 (one transport-scale attribute per phase): scale is a matter of the representation, not of the phase.
+- Architecture: the five layers remain as the internal organisation, but geometry splits into regions (definition) and representation, and the effective-property rules move from the constitutive layer to the representation.
+- `Phase(mobile=, neutralised_by=, scale=, charge_scale=)`, `Balance`, `ChargeBalance`, `Exchange`, `Deposit` and `Conservation` as things a user writes.
+
 ## Conventions: signs, units, naming, dimensional form
 
 - **Sign:** as in the SEI 2 paper: anodic-positive, normal pointing from active material to electrolyte. This matches PyBaMM and `fixed_sei`; the NET repo is reduction-positive, so its fitted parameters and fitting code need a sign wrapper at the boundary, not inside the model.
@@ -192,6 +346,20 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
 **Next steps**, in order, stopping for review after each:
 
 13. The swap, in the paper repository (this repository never edits `docs/refs`): its model, parameter set and `reduced` module become thin wrappers over a pinned version of this library (`FullCellWithSEI`, `from_full_system_sei`, `GrowthLimitedSEI`), and its figure 1 is made on the mesh and with the tolerance above. Needs a tagged release of the library first.
+
+14. The redesign of the API, to the section "API design" above, on branch `api-redesign`. The state before it is tagged `v0.1.0`, for comparison and for the swap. The old API stays alongside the new one until step 14f, and the tests against `full_system_sei` are not touched. Steps, each stopping for review:
+
+    - **14a. Declarations** (done). `pybamm_net.definition`: `Region`, `Species`, `Phase`, `phase[species]` (a `Constituent`) and `Reaction` from an equation, exported at the top of the package. Pure data, and a test checks that importing it does not import PyBaMM. Notebook 11.
+        - A reaction gives its signed stoichiometry, the charge each phase gains, its phases and its regions. Conservation of charge is checked. Coefficients are integers or fractions, so that the check is exact.
+        - **The current is derived, not declared.** The old `Reaction` took `current=(a, b)`; now the direction of `>>` and the charges give the charge each phase gains. "Anodic" cannot be checked in a definition, which does not know which phase is on the side of the active material: a reaction written the other way has a rate of the other sign and nothing else changes.
+        - **Finding:** the old declarations were not all written in the same direction. Electron transfer was written in the anodic direction and the other four in the cathodic one. All five are now anodic; in particular electron transfer is `sei[e] >> graphite[e]`.
+        - The old `Species` is now the one of the definition; nothing else of the old API changed.
+        - **Parameter signs.** Four of the five reactions are written the other way round from the old declarations, so their Gibbs energies have the other sign than in the current parameter sets. The build (14c to 14e) translates them, and the comparisons with `FullCell` and `FullCellWithSEI` are the check.
+    - **14b. Constitutive specification.** Slots, `defaults=`, errors for an incomplete phase, printing the resolved laws, the count of unknowns per phase. No equations.
+    - **14c. Build, one particle.** The smallest representation, a sphere against a reservoir: derived balance, boundary condition, initial condition, events, variables, parameter names. Check: equal to the particle built by hand.
+    - **14d. Build, the cell.** `PorousStack` without layers. Check: equal to `FullCell`.
+    - **14e. Build, the SEI.** Shells in the representation, growth from the balance of the product. Check: equal to `FullCellWithSEI`, and the three figures.
+    - **14f. Removal.** Prebuilt models become functions over the new API; the old user-facing classes go; notebooks and `docs/API_SUMMARY.md` are rewritten.
 
 Read, do not copy, the reference code when stuck.
 

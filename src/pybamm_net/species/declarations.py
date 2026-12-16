@@ -2,15 +2,8 @@
 
 from dataclasses import dataclass
 
+from ..definition import Species
 from ..geometry import Scale
-
-
-@dataclass(frozen=True)
-class Species:
-    """A species, with its charge number."""
-
-    name: str
-    charge: int = 0
 
 
 @dataclass(frozen=True)
