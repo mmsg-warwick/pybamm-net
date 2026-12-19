@@ -2,9 +2,8 @@
 
 from collections.abc import Iterable
 
-from .constitutive import Constitutive, PhaseLaws, Unknowns
+from .constitutive import Constitutive, ResolvedPhase, ResolvedReaction, Unknowns
 from .declarations import Phase
-from .laws import Law
 from .reactions import Reaction
 
 
@@ -12,7 +11,8 @@ class Model:
     """The definition of a model: its phases, the reactions between their
     species, and the constitutive laws of both.
 
-    It is checked to be complete when it is made, and it holds no equation:
+    It is checked to be complete when it is made, with an error that lists
+    everything that is missing, and it holds no equation:
     those are written when it is built for a representation of its geometry.
     ``print(model)`` shows the laws of every phase and reaction as they were
     resolved, and what is left to solve for.
@@ -62,33 +62,28 @@ class Model:
                     f"Laws are given for {kind} {key.name!r}, which is not in the model"
                 )
                 raise ValueError(msg)
-        self._phase_laws = {
-            phase: constitutive.of_phase(phase) for phase in self.phases
-        }
-        self._kinetics = {
+        constitutive.check_complete((*self.phases, *self.reactions))
+        self._phases = {phase: constitutive.of_phase(phase) for phase in self.phases}
+        self._reactions = {
             reaction: constitutive.of_reaction(reaction) for reaction in self.reactions
         }
 
-    def laws(self, phase: Phase) -> PhaseLaws:
-        """The laws of a phase, with the defaults taken."""
-        return self._phase_laws[phase]
-
-    def kinetics(self, reaction: Reaction) -> Law:
-        """The kinetics of a reaction."""
-        return self._kinetics[reaction]
+    def laws(self, declared: Phase | Reaction) -> ResolvedPhase | ResolvedReaction:
+        """The laws of a phase or of a reaction, with the defaults taken."""
+        resolved = self._phases if isinstance(declared, Phase) else self._reactions
+        return resolved[declared]
 
     @property
     def unknowns(self) -> dict[Phase, Unknowns]:
         """What is left to solve for in each phase."""
-        return {phase: laws.unknowns for phase, laws in self._phase_laws.items()}
+        return {phase: laws.unknowns for phase, laws in self._phases.items()}
 
     def __str__(self) -> str:
         lines = ["Phases"]
-        for laws in self._phase_laws.values():
+        for laws in self._phases.values():
             lines += ["", str(laws)]
         if self.reactions:
             lines += ["", "Reactions"]
-        for reaction, law in self._kinetics.items():
-            default = " (default)" if self.constitutive.is_default(reaction) else ""
-            lines += ["", str(reaction), f"  kinetics: {law}{default}"]
+        for laws in self._reactions.values():
+            lines += ["", str(laws)]
         return "\n".join(lines)

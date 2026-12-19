@@ -3,19 +3,15 @@
 A law here says which law it is and which species it is about. It holds no
 parameter and no equation: its parameters are named, and its equations written,
 when the model is built.
+
+The laws of a phase fill four slots, and those of a reaction two. Each slot
+has a base class here, which says what the slot is for.
 """
 
 from dataclasses import dataclass, fields
 from typing import ClassVar, Literal
 
 from .declarations import Species
-
-#: The slots that the laws of a phase fill, in the order they are printed.
-PHASE_SLOTS = ("mixing", "mechanics", "charge", "transport")
-#: A phase may have several transport laws, each for its own species.
-REPEATABLE_SLOTS = ("transport",)
-#: The slot of a reaction.
-REACTION_SLOTS = ("kinetics",)
 
 
 @dataclass(frozen=True)
@@ -24,18 +20,17 @@ class Law:
     reaction, named by ``slot``."""
 
     slot: ClassVar[str]
-    #: What the law brings in when it is a constraint on the species of a
-    #: phase: the multiplier that takes the place of the composition it fixes.
-    multiplier: ClassVar[str | None] = None
-    #: Whether a model solves for that multiplier.
-    multiplier_solved: ClassVar[bool] = True
     #: Laws that the phase must have for this one to hold, by class.
     requires: ClassVar[tuple[type["Law"], ...]] = ()
 
     def __post_init__(self):
-        for species in self.species:
-            if not isinstance(species, Species):
-                msg = f"{type(self).__name__} needs Species, not {species!r}"
+        for field in fields(self):
+            value = getattr(self, field.name)
+            optional = field.type == (Species | None) and value is None
+            if field.type in (Species, Species | None) and not (
+                optional or isinstance(value, Species)
+            ):
+                msg = f"{type(self).__name__} needs Species, not {value!r}"
                 raise TypeError(msg)
         if len(set(self.species)) != len(self.species):
             msg = f"{type(self).__name__} is given a species twice: {self}"
@@ -45,7 +40,9 @@ class Law:
     def species(self) -> tuple[Species, ...]:
         """The species that the law is about."""
         return tuple(
-            getattr(self, field.name) for field in fields(self) if field.type is Species
+            value
+            for field in fields(self)
+            if isinstance(value := getattr(self, field.name), Species)
         )
 
     def __str__(self) -> str:
@@ -60,13 +57,73 @@ class Law:
         return f"{name}({', '.join(arguments)})" if arguments else name
 
 
-# Mixing: the free energy of mixing of a phase ------------------------------------
+@dataclass(frozen=True)
+class Constraint(Law):
+    """A law that fixes one composition of a phase in terms of the others, and
+    brings in a multiplier in its place."""
+
+    #: The multiplier.
+    multiplier: ClassVar[str]
+    #: Whether a model solves for it.
+    multiplier_solved: ClassVar[bool] = True
+    #: What the species it fixes does, for the description of a model.
+    fixes: ClassVar[str]
+
+
+# Mechanics and charge ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Mechanics(Constraint):
+    """Slot ``mechanics``: how the phase answers to pressure. With the free
+    energy of mixing it makes up the free energy of the phase."""
+
+    slot: ClassVar[str] = "mechanics"
+
+
+@dataclass(frozen=True)
+class Charge(Constraint):
+    """Slot ``charge``: how the charges of the species of the phase are
+    arranged."""
+
+    slot: ClassVar[str] = "charge"
+
+
+@dataclass(frozen=True)
+class Incompressible(Mechanics):
+    """The phase does not change its volume under pressure: its species fill
+    it. One composition is fixed by the others, that of the species which the
+    free energy of mixing says fills the rest, and the pressure takes its
+    place. No model solves for the pressure at present."""
+
+    multiplier: ClassVar[str] = "pressure"
+    multiplier_solved: ClassVar[bool] = False
+    fixes: ClassVar[str] = "fills the rest"
+
+
+@dataclass(frozen=True)
+class Electroneutral(Charge):
+    """The charges of the species of the phase cancel at every point. One
+    composition is fixed by the others, and the electric potential takes its
+    place."""
+
+    multiplier: ClassVar[str] = "potential"
+    fixes: ClassVar[str] = "balances the charge"
+
+
+# Mixing --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Mixing(Law):
-    """A free energy of mixing. It names the species whose occupancies are the
-    compositions it is a function of: the unknowns of the phase."""
+    """Slot ``mixing``: the free energy of mixing of the phase, the part of its
+    free energy that depends on its composition. The chemical potentials of
+    its species follow from it, and with them the open-circuit potentials of
+    its reactions and the thermodynamic factor of its diffusion.
+
+    It names the species whose occupancies it is a function of, which are the
+    compositions left to solve for, and the species that fills the rest of an
+    incompressible phase."""
 
     slot: ClassVar[str] = "mixing"
 
@@ -75,26 +132,11 @@ class Mixing(Law):
         """The species whose occupancies the law is a function of."""
         raise NotImplementedError
 
-
-@dataclass(frozen=True)
-class Incompressible(Law):
-    """The phase does not change its volume under pressure: its species fill
-    it. One composition is fixed by the others, and the pressure takes its
-    place; no model solves for the pressure at present."""
-
-    slot: ClassVar[str] = "mechanics"
-    multiplier: ClassVar[str] = "pressure"
-    multiplier_solved: ClassVar[bool] = False
-
-
-@dataclass(frozen=True)
-class Electroneutral(Law):
-    """The charges of the species of the phase cancel at every point. One
-    composition is fixed by the others, and the electric potential takes its
-    place."""
-
-    slot: ClassVar[str] = "charge"
-    multiplier: ClassVar[str] = "potential"
+    @property
+    def filler(self) -> Species:
+        """The species that fills what the others leave, and so the one whose
+        composition incompressibility fixes."""
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)
@@ -117,6 +159,10 @@ class LatticeGas(Mixing):
     @property
     def compositions(self):
         return (self.guest,)
+
+    @property
+    def filler(self):
+        return self.host
 
 
 @dataclass(frozen=True)
@@ -141,6 +187,10 @@ class RedlichKister(Mixing):
     @property
     def compositions(self):
         return (self.guest,)
+
+    @property
+    def filler(self):
+        return self.host
 
 
 @dataclass(frozen=True)
@@ -178,20 +228,33 @@ class SolvationMixture(Mixing):
     def compositions(self):
         return (self.cation,)
 
+    @property
+    def filler(self):
+        return self.solvent
+
 
 # Transport -----------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Transport(Law):
-    """A law for the fluxes of some of the species of a phase."""
+    """Slot ``transport``: the fluxes of the species of the phase. A phase may
+    have several transport laws, and between them they must account for every
+    one of its species, each once: a species either has a flux, or is the
+    medium that others move through, or is stated not to move."""
 
     slot: ClassVar[str] = "transport"
 
-    @property
-    def moves(self) -> tuple[Species, ...]:
-        """The species whose fluxes the law gives."""
-        return self.species
+
+@dataclass(frozen=True)
+class Immobile(Transport):
+    """The species does not move: it has no flux. This is the lattice of an
+    active material, or the product that a layer is made of."""
+
+    fixed: Species
+
+    def __str__(self) -> str:
+        return f"Immobile({self.fixed})"
 
 
 @dataclass(frozen=True)
@@ -199,10 +262,10 @@ class LatticeDiffusion(Transport):
     """Diffusion of a species on a lattice, down the gradient of its chemical
     potential."""
 
-    species_moved: Species
+    guest: Species
 
     def __str__(self) -> str:
-        return f"LatticeDiffusion({self.species_moved})"
+        return f"LatticeDiffusion({self.guest})"
 
 
 @dataclass(frozen=True)
@@ -226,10 +289,23 @@ class Conduction(Transport):
 class TwoCarrierTransport(Transport):
     """Coupled transport of two charged species, with their three Onsager
     coefficients given as a diffusivity, a conductivity and a transference
-    number: an electrolyte, or a mixed conductor such as an SEI."""
+    number: an electrolyte, or a mixed conductor such as an SEI.
+
+    Parameters
+    ----------
+    first, second
+        The two carriers.
+    medium
+        The species they move through when it is a fluid, such as the solvent
+        of an electrolyte. It has no law of its own: its flux is what the
+        incompressibility of the phase leaves it. Carriers that move through a
+        solid have no medium, and the solid is stated to be
+        :class:`Immobile`.
+    """
 
     first: Species
     second: Species
+    medium: Species | None = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -239,7 +315,8 @@ class TwoCarrierTransport(Transport):
                 raise ValueError(msg)
 
     def __str__(self) -> str:
-        return f"TwoCarrierTransport({self.first}, {self.second})"
+        medium = "" if self.medium is None else f", medium={self.medium}"
+        return f"TwoCarrierTransport({self.first}, {self.second}{medium})"
 
 
 # Kinetics ------------------------------------------------------------------------
@@ -247,7 +324,7 @@ class TwoCarrierTransport(Transport):
 
 @dataclass(frozen=True)
 class Kinetics(Law):
-    """A law for the rate of a reaction, given its driving force."""
+    """Slot ``kinetics``: the rate of a reaction, given its driving force."""
 
     slot: ClassVar[str] = "kinetics"
 
@@ -297,3 +374,31 @@ class OneWay(Kinetics):
 
     def __str__(self) -> str:
         return f"OneWay({self.law}, {self.direction!r})"
+
+
+# Volume --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Volume(Law):
+    """Slot ``volume``: what a reaction does to the volume of the phases it is
+    between."""
+
+    slot: ClassVar[str] = "volume"
+
+
+@dataclass(frozen=True)
+class VolumeConserving(Volume):
+    """The reaction moves volume from one phase to the other and makes none:
+    a layer grows by what the pores lose, and nothing has to flow.
+
+    This is exact when what the reaction makes takes the volume of what it
+    uses or, as a reaction conserves mass, has its density. Otherwise the
+    difference would push the fluid, and to say that the reaction conserves
+    volume is to neglect that flow. SEI 2 does so for the formation of the
+    layer: it takes the volume of the layer from the electrolyte (Eq. 68) and
+    neglects the barycentric velocity that this gives the electrolyte, which
+    "only moves lithium from place to place" (Section 2.3).
+
+    A reaction that did not conserve volume would need a law for the flow of
+    the fluid, which no model has at present."""

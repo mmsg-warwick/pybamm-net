@@ -110,23 +110,30 @@ There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBa
 
 **Balances per species, laws per phase.** The chemical potential of a species is a derivative of the free energy of its mixture, the Onsager matrix couples the fluxes of the species of a phase, and the constraints relate species of a phase. So a species carries a balance only, a phase carries the free energy and the transport, and a reaction carries the kinetics.
 
-**Slots.** The laws of a phase fill a fixed set of slots, each exactly once:
+**Slots.** The laws are given by slot, as keywords, so that the call itself shows what a phase or a reaction needs: `PhaseLaws(mixing=, mechanics=, charge=, transport=)` and `ReactionLaws(kinetics=, volume=)`.
 
-| Slot | Examples |
-| --- | --- |
-| mixing | `LatticeGas`, `SolvationMixture`, `RedlichKister` |
-| mechanics | `Incompressible` |
-| charge | `Electroneutral` |
-| transport | `LatticeDiffusion`, `Conduction`, `TwoCarrierTransport` |
+| Of | Slot | What it says | Laws |
+| --- | --- | --- | --- |
+| phase | mixing | the free energy of mixing: the part of the free energy that depends on composition | `LatticeGas`, `SolvationMixture`, `RedlichKister` |
+| phase | mechanics | how the phase answers to pressure | `Incompressible` |
+| phase | charge | how its charges are arranged | `Electroneutral` |
+| phase | transport | the fluxes of its species | `LatticeDiffusion`, `Conduction`, `TwoCarrierTransport`, `Immobile` |
+| reaction | kinetics | its rate, given its driving force | `ButlerVolmer`, `Equilibrium`, `OneWay` |
+| reaction | volume | what it does to the volume of the phases it is between | `VolumeConserving` |
 
+- Two rules say what a user must give, whatever the model: **every slot is filled once, and every species of a phase is accounted for by its transport laws**, each once. A species has a flux, or is the fluid `medium` that carriers move through (the solvent), or is stated to be `Immobile` (a lattice, the product of a layer). So the number of laws is not a matter of judgement.
+- A model is checked to be complete when it is made, and **the error lists everything that is missing at once**, so that a specification can be started empty and filled in from it.
+- There is one way to give the laws. A list of laws without keywords was tried in step 14b and dropped: it did not show what was needed.
 - Incompressibility and electroneutrality are arguable, so they are stated, per phase. Only these two choices are implemented; any other raises an error at build.
-- `defaults=` is shorthand: it fills a slot only where a phase left it empty, and a phase's own choice wins. A slot left empty by both is an error. Internally there is one form, per phase, and a built model can print the resolved laws of each phase.
-- **Laws name the species they are about**, since a phase has no single "mobile" species: `LatticeGas(Li, lattice)` (guest and host), `SolvationMixture(solvent, Li_ion, anion)`, `LatticeDiffusion(Li)`, `Conduction(e)`, `TwoCarrierTransport(Li_ion, anion)`. A default cannot name species.
-- Transport may have several laws in a phase, each for its own species. The other slots hold exactly one.
+- `Defaults(mechanics=, charge=, kinetics=, volume=)` is shorthand: a default fills a slot only where it is left out, and a stated law is never replaced. A slot that neither fills is an error. Only slots whose laws name no species can have a default. Internally there is one form, per phase and per reaction, and a model prints its laws as resolved, with the defaults marked.
+- **Laws name the species they are about**, since a phase has no single "mobile" species: `LatticeGas(Li, lattice)` (guest and host), `SolvationMixture(solvent, Li_ion, anion)`, `LatticeDiffusion(Li)`, `Conduction(e)`, `TwoCarrierTransport(Li_ion, anion, medium=solvent)`.
 - A law may require another: the solvation mixture is written for a neutral, incompressible mixture, and says so.
-- A reaction has one slot, kinetics: `ButlerVolmer`, `Equilibrium` (fast enough to stay at equilibrium) or `OneWay(law, "forward" | "backward")`, whose direction refers to the equation as written. A default may fill it.
+- `OneWay(law, "forward" | "backward")` refers to the equation as written.
+- **`VolumeConserving`** states an assumption of the models: a reaction between two regions moves volume from one to the other and makes none, so the layer grows by what the pores lose and nothing flows. It is exact when what the reaction makes has the density of what it uses (a reaction conserves mass, so equal volume and equal density are the same statement). Otherwise the difference would push the fluid, and the law neglects that flow. This is what SEI 2 does: the layer takes its volume from the electrolyte (Eq. 68), and the barycentric velocity of the electrolyte, of the order of the formation current, is neglected because it "only moves lithium from place to place" (Section 2.3). A reaction that did not conserve volume would need a law for the flow, which does not exist; the build refuses it until one does.
 
-**Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation. The compositions left are those that the free energy of mixing is a function of, and a model whose count disagrees with its mixing law is refused.
+**Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation. The compositions left are those that the free energy of mixing is a function of, and a model whose count disagrees with its mixing law is refused. What the constraints fix is physics, given by the laws, and a model prints it: incompressibility fixes the species that fills the rest (the lattice, the solvent, the product), and electroneutrality the charged species then left (the electrons, the anion).
+
+**The variable that is solved for** is a different matter: solving for the cation, the anion or the free solvent gives the same model, but not the same behaviour of the solver. It is numerics, so it is not in the definition: it is an option of the build, `model.build(representation, solve_for={electrolyte: solvent})`, whose default is the variable each mixing law is written in (the ones of the models that reproduce the paper). The argument is reserved; other choices are implemented when a model needs them. This is the change of variables that the numerics decision under "Open questions" leaves room for.
 
 | Phase | Electroneutrality gives | Incompressibility gives | Unknowns left |
 | --- | --- | --- | --- |
@@ -170,11 +177,25 @@ intercalation_p = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[
 # 4. Constitutive
 laws = net.Constitutive(
     {
-        graphite: [net.LatticeGas(Li, lattice), net.LatticeDiffusion(Li), net.Conduction(e)],
-        nmc: [net.RedlichKister(Li, lattice), net.LatticeDiffusion(Li), net.Conduction(e)],
-        electrolyte: [net.SolvationMixture(solvent, Li_ion, anion), net.TwoCarrierTransport(Li_ion, anion)],
+        graphite: net.PhaseLaws(
+            mixing=net.LatticeGas(Li, lattice),
+            transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+        ),
+        nmc: net.PhaseLaws(
+            mixing=net.RedlichKister(Li, lattice),
+            transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+        ),
+        electrolyte: net.PhaseLaws(
+            mixing=net.SolvationMixture(solvent, Li_ion, anion),
+            transport=net.TwoCarrierTransport(Li_ion, anion, medium=solvent),
+        ),
     },
-    defaults=[net.Incompressible(), net.Electroneutral(), net.ButlerVolmer()],
+    defaults=net.Defaults(
+        mechanics=net.Incompressible(),
+        charge=net.Electroneutral(),
+        kinetics=net.ButlerVolmer(),
+        volume=net.VolumeConserving(),
+    ),
 )
 
 model = net.Model(
@@ -211,9 +232,12 @@ ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
 formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e])
 
 # Laws for the new phase and reactions, added to those of the cell
-#     sei: [net.LatticeGas(Li_ion, product), net.TwoCarrierTransport(Li_ion, e)],
-#     electron_transfer: net.Equilibrium(),
-#     formation: net.OneWay(net.ButlerVolmer(), "backward"),
+#     sei: net.PhaseLaws(
+#         mixing=net.LatticeGas(Li_ion, product),
+#         transport=[net.TwoCarrierTransport(Li_ion, e), net.Immobile(product)],
+#     ),
+#     electron_transfer: net.ReactionLaws(kinetics=net.Equilibrium()),
+#     formation: net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "backward")),
 
 representation = net.PorousStack(..., shells={layer: negative_particles})
 ```
@@ -222,12 +246,11 @@ representation = net.PorousStack(..., shells={layer: negative_particles})
 
 **Open points.**
 
-- The charge of the lattice (+1 above, so that electroneutrality of the active material is a statement about declared species; the current code gives it none). To be checked against the theory.
 - The notation for terminals, `terminals=(graphite[e], nmc[e])`: kept for now, not liked.
 - A simpler way to assemble a cell from components (electrodes, separator, layers): postponed.
 - Shortcuts for declaring species and for common sets of laws: later.
-- **The extent of a region is not derived yet.** The table above lists the thickness of the SEI among its unknowns, but the specification does not find it. The rule would be that a reaction makes a species that cannot move in an incompressible phase, so the phase must grow. Stating it needs to know which species do not move and the volume each takes, and the same rule applied to the electrolyte, which loses solvent to formation, has to give what the paper does (the pores lose only the volume the layer takes). To be settled with the theory before step 14e.
-- **Which composition each constraint fixes** (the anion by electroneutrality, the solvent by incompressibility) is not stated in the specification: only how many are left, and which ones the mixing law is a function of. The laws will say when they are given their equations, in 14c.
+- **The extent of a region is not derived yet.** The table above lists the thickness of the SEI among its unknowns, but the specification does not find it. The rule is now stated, by `VolumeConserving`: a reaction moves volume from one region to the other. What is left for step 14e, from the theory, is which species carry volume (the product does, lithium on a lattice does not) and how much.
+- **The charge of the lattice: checked** against SEI 2, Table 1 (Dec 19, 2026). The active material is "lattice, e⁻, intercalated Li" with the "lattice charge balanced by electrons", and the mobile species has z = 0. So lithium is neutral, and the lattice carries the charge that the electrons balance. The table gives no number for it: +1 per electron is the convention of the target scripts, and nothing numerical depends on it. The count needs a charged lattice: with a neutral one, electroneutrality would leave the electrons nothing to balance, and the specification refuses the phase. The same table calls the solid of the SEI a "product lattice", and Section 2.3 says that "both solid phases carry immobile lattices", which is what `Immobile(lattice)` and `Immobile(product)` state.
 - Laws from measurements (an open-circuit potential in place of a mixing function, a measured diffusivity or conductivity) have no declaration yet: with the build, where they are needed.
 - Interfaces between a neutral and a non-neutral phase, and between phases with different mechanics: not designed.
 - Whether PR #1 (phase separation) is merged before the redesign or ported after it.
@@ -366,6 +389,7 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **Finding: the slots are not independent.** The mixing functions of the library are functions of one occupancy, with electroneutrality and incompressibility already inside them. So a law states what it requires, and the count of unknowns is checked against what the mixing law is a function of. This is what will refuse a phase that is declared compressible until a law exists for it.
         - The count gives the unknowns of the three phases of the paper: one occupancy and the potential each. The thickness of the layer is not derived (open point above).
         - `Model` takes phases, reactions and laws. Terminals and the build are not part of it yet.
+        - **Reworked after review** (Dec 19, 2026), as the section "API design" now describes: laws by keyword in `PhaseLaws`, `ReactionLaws` and `Defaults` in place of lists; the rule that every species is accounted for, with `Immobile` and the `medium` of `TwoCarrierTransport`; the slot `volume` with `VolumeConserving`; the line `fixed:` in a printed model; and one error, `IncompleteModelError`, that lists everything missing.
     - **14c. Build, one particle.** The smallest representation, a sphere against a reservoir: derived balance, boundary condition, initial condition, events, variables, parameter names. Check: equal to the particle built by hand.
     - **14d. Build, the cell.** `PorousStack` without layers. Check: equal to `FullCell`.
     - **14e. Build, the SEI.** Shells in the representation, growth from the balance of the product. Check: equal to `FullCellWithSEI`, and the three figures.

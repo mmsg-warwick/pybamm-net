@@ -1,11 +1,131 @@
 """The constitutive specification of a model: its laws, per phase and reaction."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from .declarations import Phase, Species
-from .laws import PHASE_SLOTS, REACTION_SLOTS, REPEATABLE_SLOTS, Law, Mixing
+from .laws import (
+    Charge,
+    Constraint,
+    Kinetics,
+    Law,
+    Mechanics,
+    Mixing,
+    Transport,
+    Volume,
+)
 from .reactions import Reaction
+
+
+def _check_law(owner: str, slot: str, law, kind: type[Law]) -> None:
+    if law is not None and not isinstance(law, kind):
+        msg = f"{owner}: {slot}= takes a law of {slot}, not {law!r}"
+        raise TypeError(msg)
+
+
+@dataclass(frozen=True)
+class PhaseLaws:
+    """The laws of a phase, by slot. Each slot is filled once; a slot left out
+    is taken from the defaults of the :class:`Constitutive` it is given to.
+
+    Parameters
+    ----------
+    mixing
+        The free energy of mixing: the part of the free energy of the phase
+        that depends on its composition.
+    mechanics
+        How the phase answers to pressure.
+    charge
+        How the charges of its species are arranged.
+    transport
+        The fluxes of its species: one law, or a list of them that between
+        them account for every species of the phase, each once.
+    """
+
+    mixing: Mixing | None = None
+    mechanics: Mechanics | None = None
+    charge: Charge | None = None
+    transport: tuple[Transport, ...] = ()
+
+    def __post_init__(self):
+        transport = self.transport
+        transport = (transport,) if isinstance(transport, Law) else tuple(transport)
+        object.__setattr__(self, "transport", transport)
+        _check_law("PhaseLaws", "mixing", self.mixing, Mixing)
+        _check_law("PhaseLaws", "mechanics", self.mechanics, Mechanics)
+        _check_law("PhaseLaws", "charge", self.charge, Charge)
+        accounted: dict[Species, Law] = {}
+        for law in transport:
+            _check_law("PhaseLaws", "transport", law, Transport)
+            for species in law.species:
+                if species in accounted:
+                    msg = (
+                        f"Two transport laws account for {species.name!r}: "
+                        f"{accounted[species]} and {law}"
+                    )
+                    raise ValueError(msg)
+                accounted[species] = law
+
+    @property
+    def laws(self) -> tuple[Law, ...]:
+        """The laws that are stated, in the order of the slots."""
+        single = (self.mixing, self.mechanics, self.charge)
+        return (*(law for law in single if law is not None), *self.transport)
+
+
+@dataclass(frozen=True)
+class ReactionLaws:
+    """The laws of a reaction, by slot. A slot left out is taken from the
+    defaults of the :class:`Constitutive` it is given to.
+
+    Parameters
+    ----------
+    kinetics
+        The rate of the reaction, given its driving force.
+    volume
+        What the reaction does to the volume of the phases it is between.
+    """
+
+    kinetics: Kinetics | None = None
+    volume: Volume | None = None
+
+    def __post_init__(self):
+        _check_law("ReactionLaws", "kinetics", self.kinetics, Kinetics)
+        _check_law("ReactionLaws", "volume", self.volume, Volume)
+
+    @property
+    def laws(self) -> tuple[Law, ...]:
+        """The laws that are stated, in the order of the slots."""
+        return tuple(law for law in (self.kinetics, self.volume) if law is not None)
+
+
+@dataclass(frozen=True)
+class Defaults:
+    """Laws for the slots that a phase or a reaction leaves out.
+
+    This is shorthand for stating the law in each of them: a default is taken
+    only where nothing is stated, a stated law is never replaced, and a slot
+    that neither fills is an error. Only the slots whose laws name no species
+    can have a default.
+
+    Parameters
+    ----------
+    mechanics, charge
+        For the phases.
+    kinetics, volume
+        For the reactions.
+    """
+
+    mechanics: Mechanics | None = None
+    charge: Charge | None = None
+    kinetics: Kinetics | None = None
+    volume: Volume | None = None
+
+    def __post_init__(self):
+        _check_law("Defaults", "mechanics", self.mechanics, Mechanics)
+        _check_law("Defaults", "charge", self.charge, Charge)
+        _check_law("Defaults", "kinetics", self.kinetics, Kinetics)
+        _check_law("Defaults", "volume", self.volume, Volume)
 
 
 @dataclass(frozen=True)
@@ -18,17 +138,22 @@ class Unknowns:
     Attributes
     ----------
     compositions
-        The species whose occupancies are unknowns.
+        The species whose occupancies are unknowns: those that the free energy
+        of mixing is a function of.
     multipliers
         The multipliers that are solved for, such as the potential.
     not_solved
         The multipliers that no model solves for at present, such as the
         pressure.
+    fixed
+        The species whose compositions the constraints fix, each with the
+        constraint that fixes it.
     """
 
     compositions: tuple[Species, ...]
     multipliers: tuple[str, ...]
     not_solved: tuple[str, ...]
+    fixed: tuple[tuple[Species, Constraint], ...]
 
     def __str__(self) -> str:
         parts = [f"occupancy of {species}" for species in self.compositions]
@@ -37,225 +162,244 @@ class Unknowns:
 
 
 @dataclass(frozen=True)
-class PhaseLaws:
-    """The laws of one phase, with every slot filled.
+class ResolvedPhase:
+    """A phase with every slot of its laws filled.
 
     Attributes
     ----------
     phase
         The phase.
     laws
-        Its laws, in the order of the slots.
+        Its laws, with the defaults taken.
     from_defaults
-        Those of them that the phase did not state, and took from the defaults.
+        The slots that the phase left out, and took from the defaults.
+    unknowns
+        What is left to solve for.
     """
 
     phase: Phase
-    laws: tuple[Law, ...]
-    from_defaults: tuple[Law, ...] = ()
-
-    def slot(self, name: str) -> tuple[Law, ...]:
-        """The laws in a slot."""
-        return tuple(law for law in self.laws if law.slot == name)
-
-    @property
-    def mixing(self) -> Mixing:
-        """The free energy of mixing of the phase."""
-        return self.slot("mixing")[0]
-
-    @property
-    def constraints(self) -> tuple[Law, ...]:
-        """The laws that fix a composition in terms of the others."""
-        return tuple(law for law in self.laws if law.multiplier is not None)
-
-    @property
-    def unknowns(self) -> Unknowns:
-        """What is left to solve for in the phase."""
-        constraints = self.constraints
-        return Unknowns(
-            compositions=self.mixing.compositions,
-            multipliers=tuple(
-                law.multiplier for law in constraints if law.multiplier_solved
-            ),
-            not_solved=tuple(
-                law.multiplier for law in constraints if not law.multiplier_solved
-            ),
-        )
+    laws: PhaseLaws
+    from_defaults: tuple[str, ...]
+    unknowns: Unknowns
 
     def __str__(self) -> str:
         lines = [f"{self.phase} ({', '.join(str(s) for s in self.phase.species)})"]
-        for name in PHASE_SLOTS:
-            laws = ", ".join(
-                f"{law} (default)" if law in self.from_defaults else str(law)
-                for law in self.slot(name)
-            )
-            lines.append(f"  {name}: {laws}")
-        unknowns = self.unknowns
-        lines.append(f"  unknowns: {unknowns}")
-        if unknowns.not_solved:
-            lines.append(f"  not solved for: {', '.join(unknowns.not_solved)}")
+        for field in fields(self.laws):
+            laws = getattr(self.laws, field.name)
+            laws = laws if isinstance(laws, tuple) else (laws,)
+            default = " (default)" if field.name in self.from_defaults else ""
+            stated = ", ".join(str(law) for law in laws)
+            lines.append(f"  {field.name}: {stated}{default}")
+        lines.append(f"  unknowns: {self.unknowns}")
+        fixed = ", ".join(
+            f"{species} {law.fixes} ({law})" for species, law in self.unknowns.fixed
+        )
+        lines.append(f"  fixed: {fixed}")
+        if self.unknowns.not_solved:
+            lines.append(f"  not solved for: {', '.join(self.unknowns.not_solved)}")
         return "\n".join(lines)
 
 
-def _as_laws(key, laws) -> tuple[Law, ...]:
-    laws = (laws,) if isinstance(laws, Law) else tuple(laws)
-    for law in laws:
-        if not isinstance(law, Law):
-            msg = f"The laws of {key.name!r} must be laws, not {law!r}"
-            raise TypeError(msg)
-    return laws
+@dataclass(frozen=True)
+class ResolvedReaction:
+    """A reaction with every slot of its laws filled; see
+    :class:`ResolvedPhase`."""
+
+    reaction: Reaction
+    laws: ReactionLaws
+    from_defaults: tuple[str, ...]
+
+    def __str__(self) -> str:
+        lines = [str(self.reaction)]
+        for field in fields(self.laws):
+            default = " (default)" if field.name in self.from_defaults else ""
+            lines.append(f"  {field.name}: {getattr(self.laws, field.name)}{default}")
+        return "\n".join(lines)
 
 
-def _check_slots(owner: str, laws: Iterable[Law], slots: tuple[str, ...]) -> None:
-    """No law in a slot that is not one of ``slots``, and no slot filled twice
-    unless it can be."""
-    filled: dict[str, Law] = {}
-    for law in laws:
-        if law.slot not in slots:
-            msg = (
-                f"{law} is a law of {law.slot}, which {owner} has no slot for: "
-                f"it takes {', '.join(slots)}"
-            )
-            raise ValueError(msg)
-        if law.slot in filled and law.slot not in REPEATABLE_SLOTS:
-            msg = (
-                f"{owner} is given two laws of {law.slot}: {filled[law.slot]} and {law}"
-            )
-            raise ValueError(msg)
-        filled[law.slot] = law
+class IncompleteModelError(ValueError):
+    """Laws are missing: a slot is empty, or a species has no transport law.
+    The message lists everything that is missing."""
+
+
+def _incomplete(gaps: Mapping[str, list[str]]) -> IncompleteModelError:
+    width = max(len(name) for name in gaps) + 1
+    lines = [
+        f"  {name + ':':<{width}} {'; '.join(found)}" for name, found in gaps.items()
+    ]
+    return IncompleteModelError(
+        "Laws are missing. State them, or give a default where one can be given.\n"
+        + "\n".join(lines)
+    )
 
 
 class Constitutive:
-    """Everything arguable about a model: the laws of each phase and the
-    kinetics of each reaction.
-
-    The laws of a phase fill four slots: its free energy of mixing, its
-    mechanics, its charge and its transport. Each is filled exactly once,
-    except transport, which may have a law for each of several species. A
-    reaction has one slot, its kinetics.
+    """Everything arguable about a model: the laws of each phase and of each
+    reaction.
 
     Parameters
     ----------
     laws
-        The laws, under the phase or the reaction they are for: a list of laws
-        for a phase, one law for a reaction.
+        :class:`PhaseLaws` under each phase and :class:`ReactionLaws` under
+        each reaction. A phase or a reaction that is left out takes all its
+        laws from the defaults.
     defaults
-        Laws for the slots that a phase or a reaction leaves empty. This is
-        shorthand: a default is taken only where nothing is stated, a stated
-        law is never replaced, and a slot that neither fills is an error. A
-        default cannot name species, so it is a law such as
-        :class:`~pybamm_net.definition.laws.Incompressible`.
+        Laws for the slots left out; see :class:`Defaults`.
     """
 
     def __init__(
         self,
-        laws: Mapping[Phase | Reaction, Law | Iterable[Law]],
-        defaults: Iterable[Law] = (),
+        laws: Mapping[Phase | Reaction, PhaseLaws | ReactionLaws],
+        defaults: Defaults | None = None,
     ):
-        self._laws: dict[Phase | Reaction, tuple[Law, ...]] = {}
-        for key, given in laws.items():
-            if not isinstance(key, Phase | Reaction):
+        self.defaults = Defaults() if defaults is None else defaults
+        if not isinstance(self.defaults, Defaults):
+            msg = f"defaults= takes Defaults, not {defaults!r}"
+            raise TypeError(msg)
+        self._laws: dict[Phase | Reaction, PhaseLaws | ReactionLaws] = {}
+        for key, stated in laws.items():
+            if isinstance(key, Phase):
+                kind, expected = "phase", PhaseLaws
+            elif isinstance(key, Reaction):
+                kind, expected = "reaction", ReactionLaws
+            else:
                 msg = f"Laws are given for a Phase or a Reaction, not for {key!r}"
                 raise TypeError(msg)
-            stated = _as_laws(key, given)
+            if not isinstance(stated, expected):
+                msg = (
+                    f"The laws of {kind} {key.name!r} are given as "
+                    f"{expected.__name__}, not {stated!r}"
+                )
+                raise TypeError(msg)
             if isinstance(key, Phase):
-                self._check_phase(key, stated)
-            else:
-                _check_slots(f"reaction {key.name!r}", stated, REACTION_SLOTS)
+                for law in stated.laws:
+                    for species in law.species:
+                        if species not in key:
+                            msg = (
+                                f"{law} names {species.name!r}, which is not a "
+                                f"species of phase {key.name!r}"
+                            )
+                            raise ValueError(msg)
             self._laws[key] = stated
 
-        self.defaults = tuple(defaults)
-        for law in self.defaults:
-            if not isinstance(law, Law):
-                msg = f"A default must be a law, not {law!r}"
-                raise TypeError(msg)
-            if law.species:
-                msg = (
-                    f"{law} cannot be a default, because it names species: "
-                    "give it to its phase"
-                )
-                raise ValueError(msg)
-        _check_slots("the defaults", self.defaults, PHASE_SLOTS + REACTION_SLOTS)
+    def _filled(self, key, empty):
+        """The laws of a phase or a reaction with the defaults taken, and the
+        slots that were."""
+        stated = self._laws.get(key, empty)
+        values, taken = {}, []
+        for field in fields(stated):
+            value = getattr(stated, field.name)
+            default = getattr(self.defaults, field.name, None)
+            if value is None and default is not None:
+                value = default
+                taken.append(field.name)
+            values[field.name] = value
+        return type(stated)(**values), tuple(taken)
 
-    @staticmethod
-    def _check_phase(phase: Phase, laws: tuple[Law, ...]) -> None:
-        owner = f"phase {phase.name!r}"
-        _check_slots(owner, laws, PHASE_SLOTS)
-        moved: dict[Species, Law] = {}
-        for law in laws:
-            for species in law.species:
-                if species not in phase:
-                    msg = (
-                        f"{law} names {species.name!r}, which is not a species "
-                        f"of {owner}"
-                    )
-                    raise ValueError(msg)
-            if law.slot == "transport":
-                for species in law.moves:
-                    if species in moved:
-                        msg = (
-                            f"{owner} is given two transport laws for "
-                            f"{species.name!r}: {moved[species]} and {law}"
-                        )
-                        raise ValueError(msg)
-                    moved[species] = law
+    def gaps(self, key: Phase | Reaction) -> list[str]:
+        """What is missing from the laws of a phase or a reaction: its empty
+        slots, and for a phase the species that no transport law accounts
+        for."""
+        is_phase = isinstance(key, Phase)
+        laws, _ = self._filled(key, PhaseLaws() if is_phase else ReactionLaws())
+        found = [
+            f"no law of {field.name}"
+            for field in fields(laws)
+            if getattr(laws, field.name) in (None, ())
+        ]
+        if is_phase and laws.transport:
+            accounted = {s for law in laws.transport for s in law.species}
+            found += [
+                f"{species} has no transport law"
+                for species in key.species
+                if species not in accounted
+            ]
+        return found
 
-    def _resolve(self, key, slots) -> tuple[tuple[Law, ...], tuple[Law, ...]]:
-        """The laws of a phase or a reaction with the defaults taken, in the
-        order of the slots, and those that are defaults."""
-        stated = self._laws.get(key, ())
-        filled = {law.slot for law in stated}
-        taken = tuple(
-            law for law in self.defaults if law.slot in slots and law.slot not in filled
-        )
-        laws = tuple(
-            law for slot in slots for law in (*stated, *taken) if law.slot == slot
-        )
-        kind = "Phase" if isinstance(key, Phase) else "Reaction"
-        empty = [slot for slot in slots if slot not in {law.slot for law in laws}]
-        if empty:
-            msg = (
-                f"{kind} {key.name!r} has no law of {', '.join(empty)}: state "
-                "one for it, or give a default"
-            )
-            raise ValueError(msg)
-        return laws, taken
-
-    def of_phase(self, phase: Phase) -> PhaseLaws:
+    def of_phase(self, phase: Phase) -> ResolvedPhase:
         """The laws of a phase, with the defaults taken where it states
-        nothing. Raises if a slot is left empty, if a law lacks one that it
-        requires, or if the laws do not leave the unknowns that the free
-        energy of mixing is a function of."""
-        laws, taken = self._resolve(phase, PHASE_SLOTS)
-        resolved = PhaseLaws(phase, laws, taken)
-        for law in laws:
+        nothing, and what they leave to solve for.
+
+        Raises :class:`IncompleteModelError` if anything is missing, and
+        ``ValueError`` if a law lacks one that it requires or if the laws do
+        not leave the unknowns that the free energy of mixing is a function
+        of."""
+        gaps = self.gaps(phase)
+        if gaps:
+            raise _incomplete({phase.name: gaps})
+        laws, taken = self._filled(phase, PhaseLaws())
+        for law in laws.laws:
             for required in law.requires:
-                if not any(isinstance(other, required) for other in laws):
+                if not any(isinstance(other, required) for other in laws.laws):
                     msg = (
                         f"{law} of phase {phase.name!r} holds for a phase that is "
                         f"{required.__name__}, which this one is not"
                     )
                     raise ValueError(msg)
-        free = len(phase.species) - len(resolved.constraints)
-        described = len(resolved.mixing.compositions)
-        if free != described:
+        return ResolvedPhase(phase, laws, taken, self._unknowns(phase, laws))
+
+    @staticmethod
+    def _unknowns(phase: Phase, laws: PhaseLaws) -> Unknowns:
+        constraints = [law for law in laws.laws if isinstance(law, Constraint)]
+        compositions = laws.mixing.compositions
+        free = len(phase.species) - len(constraints)
+        if free != len(compositions):
             msg = (
                 f"Phase {phase.name!r} has {len(phase.species)} species and "
-                f"{len(resolved.constraints)} constraints, which leave {free} "
-                f"compositions to solve for, but {resolved.mixing} is a function "
-                f"of {described}"
+                f"{len(constraints)} constraints, which leave {free} "
+                f"compositions to solve for, but {laws.mixing} is a function "
+                f"of {len(compositions)}"
             )
             raise ValueError(msg)
-        return resolved
+        # Incompressibility fixes the species that fills the rest, and
+        # electroneutrality the one that is then left.
+        fixed = [(laws.mixing.filler, laws.mechanics)]
+        left = [
+            species
+            for species in phase.species
+            if species not in compositions and species != laws.mixing.filler
+        ]
+        for species in left:
+            if species.charge == 0:
+                msg = (
+                    f"{laws.charge} of phase {phase.name!r} would have to fix "
+                    f"the composition of {species.name!r}, which has no charge"
+                )
+                raise ValueError(msg)
+            if not any(other.charge * species.charge < 0 for other in phase.species):
+                msg = (
+                    f"{laws.charge} of phase {phase.name!r} fixes the composition "
+                    f"of {species.name!r}, but no species of the phase has a "
+                    "charge of the other sign for it to balance"
+                )
+                raise ValueError(msg)
+            fixed.append((species, laws.charge))
+        return Unknowns(
+            compositions=compositions,
+            multipliers=tuple(c.multiplier for c in constraints if c.multiplier_solved),
+            not_solved=tuple(
+                c.multiplier for c in constraints if not c.multiplier_solved
+            ),
+            fixed=tuple(fixed),
+        )
 
-    def of_reaction(self, reaction: Reaction) -> Law:
-        """The kinetics of a reaction, the default if it states none."""
-        laws, _ = self._resolve(reaction, REACTION_SLOTS)
-        return laws[0]
+    def of_reaction(self, reaction: Reaction) -> ResolvedReaction:
+        """The laws of a reaction, with the defaults taken where it states
+        nothing. Raises :class:`IncompleteModelError` if a slot is empty."""
+        gaps = self.gaps(reaction)
+        if gaps:
+            raise _incomplete({reaction.name: gaps})
+        laws, taken = self._filled(reaction, ReactionLaws())
+        return ResolvedReaction(reaction, laws, taken)
 
-    def is_default(self, reaction: Reaction) -> bool:
-        """Whether the kinetics of a reaction are the default."""
-        return bool(self._resolve(reaction, REACTION_SLOTS)[1])
+    def check_complete(self, declared: Iterable[Phase | Reaction]) -> None:
+        """Raise :class:`IncompleteModelError`, listing everything that is
+        missing from the laws of these phases and reactions, if anything
+        is."""
+        gaps = {item.name: self.gaps(item) for item in declared}
+        gaps = {name: found for name, found in gaps.items() if found}
+        if gaps:
+            raise _incomplete(gaps)
 
     def __contains__(self, key) -> bool:
         return key in self._laws
