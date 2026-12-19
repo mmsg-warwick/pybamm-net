@@ -121,9 +121,12 @@ There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBa
 
 - Incompressibility and electroneutrality are arguable, so they are stated, per phase. Only these two choices are implemented; any other raises an error at build.
 - `defaults=` is shorthand: it fills a slot only where a phase left it empty, and a phase's own choice wins. A slot left empty by both is an error. Internally there is one form, per phase, and a built model can print the resolved laws of each phase.
-- Transport laws name the species they move, since a phase has no single "mobile" species.
+- **Laws name the species they are about**, since a phase has no single "mobile" species: `LatticeGas(Li, lattice)` (guest and host), `SolvationMixture(solvent, Li_ion, anion)`, `LatticeDiffusion(Li)`, `Conduction(e)`, `TwoCarrierTransport(Li_ion, anion)`. A default cannot name species.
+- Transport may have several laws in a phase, each for its own species. The other slots hold exactly one.
+- A law may require another: the solvation mixture is written for a neutral, incompressible mixture, and says so.
+- A reaction has one slot, kinetics: `ButlerVolmer`, `Equilibrium` (fast enough to stay at equilibrium) or `OneWay(law, "forward" | "backward")`, whose direction refers to the equation as written. A default may fill it.
 
-**Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation.
+**Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation. The compositions left are those that the free energy of mixing is a function of, and a model whose count disagrees with its mixing law is refused.
 
 | Phase | Electroneutrality gives | Incompressibility gives | Unknowns left |
 | --- | --- | --- | --- |
@@ -167,13 +170,11 @@ intercalation_p = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[
 # 4. Constitutive
 laws = net.Constitutive(
     {
-        graphite: [net.LatticeGas(), net.LatticeDiffusion(Li), net.Conduction(e)],
-        nmc: [net.RedlichKister(), net.LatticeDiffusion(Li), net.Conduction(e)],
-        electrolyte: [net.SolvationMixture(), net.TwoCarrierTransport(Li_ion, anion)],
-        intercalation_n: net.ButlerVolmer(),
-        intercalation_p: net.ButlerVolmer(),
+        graphite: [net.LatticeGas(Li, lattice), net.LatticeDiffusion(Li), net.Conduction(e)],
+        nmc: [net.RedlichKister(Li, lattice), net.LatticeDiffusion(Li), net.Conduction(e)],
+        electrolyte: [net.SolvationMixture(solvent, Li_ion, anion), net.TwoCarrierTransport(Li_ion, anion)],
     },
-    defaults=[net.Incompressible(), net.Electroneutral()],
+    defaults=[net.Incompressible(), net.Electroneutral(), net.ButlerVolmer()],
 )
 
 model = net.Model(
@@ -209,8 +210,10 @@ electron_transfer = net.Reaction("electron transfer", sei[e] >> graphite[e])
 ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
 formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e])
 
-# Laws: the SEI phase gets a mixing function and a transport law, each
-# reaction its kinetics, with a one-way law for formation.
+# Laws for the new phase and reactions, added to those of the cell
+#     sei: [net.LatticeGas(Li_ion, product), net.TwoCarrierTransport(Li_ion, e)],
+#     electron_transfer: net.Equilibrium(),
+#     formation: net.OneWay(net.ButlerVolmer(), "backward"),
 
 representation = net.PorousStack(..., shells={layer: negative_particles})
 ```
@@ -223,6 +226,9 @@ representation = net.PorousStack(..., shells={layer: negative_particles})
 - The notation for terminals, `terminals=(graphite[e], nmc[e])`: kept for now, not liked.
 - A simpler way to assemble a cell from components (electrodes, separator, layers): postponed.
 - Shortcuts for declaring species and for common sets of laws: later.
+- **The extent of a region is not derived yet.** The table above lists the thickness of the SEI among its unknowns, but the specification does not find it. The rule would be that a reaction makes a species that cannot move in an incompressible phase, so the phase must grow. Stating it needs to know which species do not move and the volume each takes, and the same rule applied to the electrolyte, which loses solvent to formation, has to give what the paper does (the pores lose only the volume the layer takes). To be settled with the theory before step 14e.
+- **Which composition each constraint fixes** (the anion by electroneutrality, the solvent by incompressibility) is not stated in the specification: only how many are left, and which ones the mixing law is a function of. The laws will say when they are given their equations, in 14c.
+- Laws from measurements (an open-circuit potential in place of a mixing function, a measured diffusivity or conductivity) have no declaration yet: with the build, where they are needed.
 - Interfaces between a neutral and a non-neutral phase, and between phases with different mechanics: not designed.
 - Whether PR #1 (phase separation) is merged before the redesign or ported after it.
 
@@ -355,7 +361,11 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **Finding:** the old declarations were not all written in the same direction. Electron transfer was written in the anodic direction and the other four in the cathodic one. All five are now anodic; in particular electron transfer is `sei[e] >> graphite[e]`.
         - The old `Species` is now the one of the definition; nothing else of the old API changed.
         - **Parameter signs.** Four of the five reactions are written the other way round from the old declarations, so their Gibbs energies have the other sign than in the current parameter sets. The build (14c to 14e) translates them, and the comparisons with `FullCell` and `FullCellWithSEI` are the check.
-    - **14b. Constitutive specification.** Slots, `defaults=`, errors for an incomplete phase, printing the resolved laws, the count of unknowns per phase. No equations.
+    - **14b. Constitutive specification** (done). Laws as declarations (`definition/laws.py`), `Constitutive` with its slots and defaults, and `Model`, which is checked to be complete when it is made and prints every law as resolved, with the defaults marked. Still pure data: the laws hold no parameter and no equation, and the laws of the old API, which do, are untouched and are what the build will use. Notebook 12.
+        - **Finding: laws must name their species.** The first sketch had `net.LatticeGas()`. With every species declared, nothing says which is the guest and which the host, so the mixing laws take their species as the transport laws do.
+        - **Finding: the slots are not independent.** The mixing functions of the library are functions of one occupancy, with electroneutrality and incompressibility already inside them. So a law states what it requires, and the count of unknowns is checked against what the mixing law is a function of. This is what will refuse a phase that is declared compressible until a law exists for it.
+        - The count gives the unknowns of the three phases of the paper: one occupancy and the potential each. The thickness of the layer is not derived (open point above).
+        - `Model` takes phases, reactions and laws. Terminals and the build are not part of it yet.
     - **14c. Build, one particle.** The smallest representation, a sphere against a reservoir: derived balance, boundary condition, initial condition, events, variables, parameter names. Check: equal to the particle built by hand.
     - **14d. Build, the cell.** `PorousStack` without layers. Check: equal to `FullCell`.
     - **14e. Build, the SEI.** Shells in the representation, growth from the balance of the product. Check: equal to `FullCellWithSEI`, and the three figures.

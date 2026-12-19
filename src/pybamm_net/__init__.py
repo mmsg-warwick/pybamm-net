@@ -2,7 +2,25 @@
 
 from importlib.metadata import version
 
-from .definition import Phase, Reaction, Region, Species
+from .definition import (
+    ButlerVolmer,
+    Conduction,
+    Constitutive,
+    Electroneutral,
+    Equilibrium,
+    Incompressible,
+    LatticeDiffusion,
+    LatticeGas,
+    Model,
+    OneWay,
+    Phase,
+    Reaction,
+    RedlichKister,
+    Region,
+    SolvationMixture,
+    Species,
+    TwoCarrierTransport,
+)
 from .entry_point import EntryPoints
 
 __version__ = version("pybamm-net")
@@ -13,10 +31,23 @@ models = EntryPoints("models")
 parameter_sets = EntryPoints("parameter_sets")
 
 __all__ = [
+    "ButlerVolmer",
+    "Conduction",
+    "Constitutive",
+    "Electroneutral",
+    "Equilibrium",
+    "Incompressible",
+    "LatticeDiffusion",
+    "LatticeGas",
+    "Model",
+    "OneWay",
     "Phase",
     "Reaction",
+    "RedlichKister",
     "Region",
+    "SolvationMixture",
     "Species",
+    "TwoCarrierTransport",
     "__version__",
     "models",
     "parameter_sets",
