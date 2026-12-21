@@ -18,7 +18,13 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   properties, and is checked against full_system_sei with its SEI off and on
   (steps 1 to 11 of the brief). The three figures of the paper are reproduced
   to the tolerances stated under step 12, with GrowthLimitedSEI as model B.
-  Next is the swap, under "Next steps" in the brief.
+  That state is tagged v0.1.0.
+- Under way, on branch api-redesign: the redesign of the API (step 14 of the
+  brief, section "API design"). The formulation of a model is data, in
+  pybamm_net.definition (regions, species, phases, reactions, laws by slot)
+  and pybamm_net.representation, and must not import PyBaMM. net.Model takes
+  it and is a PyBaMM model, built when it is made (pybamm_net.builder). The
+  old API stays alongside until step 14f.
 
 ## Read first
 - docs/PROJECT_BRIEF.md is the spec: goals, design principles, layers,

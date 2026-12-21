@@ -1,4 +1,4 @@
-"""A model as a definition: phases, reactions and their laws."""
+"""The definition of a model: phases, reactions and their laws."""
 
 from collections.abc import Iterable
 
@@ -7,15 +7,19 @@ from .declarations import Phase
 from .reactions import Reaction
 
 
-class Model:
+class Definition:
     """The definition of a model: its phases, the reactions between their
-    species, and the constitutive laws of both.
+    species, and the constitutive laws of both. It is the formulation of the
+    model, and knows nothing of how the geometry is represented or of what
+    solves it.
 
     It is checked to be complete when it is made, with an error that lists
-    everything that is missing, and it holds no equation:
-    those are written when it is built for a representation of its geometry.
-    ``print(model)`` shows the laws of every phase and reaction as they were
-    resolved, and what is left to solve for.
+    everything that is missing. ``print(definition)`` shows the laws of every
+    phase and reaction as they were resolved, and what is left to solve for.
+
+    A :class:`~pybamm_net.Model` makes its own from the same arguments, so a
+    definition is made directly only to be looked at without a representation,
+    or to be used for several.
 
     Parameters
     ----------
@@ -24,7 +28,7 @@ class Model:
     reactions
         The reactions. Their species must be in those phases.
     constitutive
-        The laws of each phase and the kinetics of each reaction.
+        The laws of each phase and of each reaction.
     """
 
     def __init__(

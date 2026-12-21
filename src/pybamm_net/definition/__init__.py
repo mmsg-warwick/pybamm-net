@@ -16,6 +16,7 @@ from .constitutive import (
     Unknowns,
 )
 from .declarations import Constituent, Equation, Phase, Region, Side, Species
+from .definition import Definition
 from .laws import (
     ButlerVolmer,
     Charge,
@@ -39,7 +40,6 @@ from .laws import (
     Volume,
     VolumeConserving,
 )
-from .model import Model
 from .reactions import Reaction
 
 __all__ = [
@@ -50,6 +50,7 @@ __all__ = [
     "Constitutive",
     "Constraint",
     "Defaults",
+    "Definition",
     "Electroneutral",
     "Equation",
     "Equilibrium",
@@ -62,7 +63,6 @@ __all__ = [
     "Law",
     "Mechanics",
     "Mixing",
-    "Model",
     "OneWay",
     "Phase",
     "PhaseLaws",

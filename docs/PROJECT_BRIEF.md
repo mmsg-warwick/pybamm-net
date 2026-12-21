@@ -86,7 +86,11 @@ This section is the target of the redesign of the user-facing API. It is not imp
 
 **Users.** Two kinds. Basic users take a prebuilt model with a parameter set and run simulations. Advanced users build models from the blocks below; the blocks must be general enough for other chemistries (solid electrolytes, gas generation, lithium-sulfur, sodium-ion). No backwards compatibility is owed to the current API.
 
-**Definition and representation.** A model definition is independent of the backend and of the scale at which the geometry is resolved, so that the same definition could later be solved on a resolved 3D geometry. Nothing in the definition mentions scales, volume fractions or PyBaMM. Everything that belongs to the homogenised picture is in the representation, of which only one is implemented: the 1D stack of porous layers with spherical particles.
+**Formulation and backend** (clarified Dec 19, 2026). This package is for PyBaMM and may assume it. What must not depend on PyBaMM is the formulation of a model: the declarations of its regions, species, phases, reactions and laws (`pybamm_net.definition`), and the representations of its geometry (`pybamm_net.representation`). They are data, and a test checks that they import nothing but the standard library and each other. Another backend would be another package, or a major refactoring, that takes them as they are.
+
+So a user makes one object. `net.Model(phases=, reactions=, constitutive=, representation=)` is a PyBaMM model, with its equations derived when it is made. There is no separate build step: one was written in step 14c (`model.build(representation)`) and removed after review. The formulation is still an object of its own, `model.definition`, a `net.Definition`, which can also be made directly to look at a formulation without a representation or to use it for several (`net.Model.from_definition`).
+
+**Definition and representation.** A definition is independent of the scale at which the geometry is resolved, so that the same definition could later be solved on a resolved 3D geometry. Nothing in the definition mentions scales or volume fractions. Everything that belongs to the homogenised picture is in the representation, of which only one is implemented: the 1D stack of porous layers with spherical particles.
 
 **The six steps.**
 
@@ -95,7 +99,7 @@ This section is the target of the redesign of the user-facing API. It is not imp
 3. **Couplings.** Reactions, written as equations (see below).
 4. **Constitutive.** Laws per phase, kinetics per reaction.
 5. **Representation.** How the regions are realised, and what sits on what.
-6. **Build**, which gives a PyBaMM model. Parameter values are passed afterwards, at the simulation, as in PyBaMM, so that one built model runs with any parameter set.
+6. **The model**, made from all of the above: a PyBaMM model. Parameter values are passed afterwards, at the simulation, as in PyBaMM, so that one model runs with any parameter set.
 
 **What is derived, and never written by the user.**
 
@@ -133,7 +137,7 @@ There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBa
 
 **Counting unknowns.** The unknowns of a phase are its species minus its constraints, and each constraint brings its multiplier: electroneutrality the potential, incompressibility the pressure (not solved for at present). The build is written around this count, not around one mobile species per phase, so that an assumption can later be relaxed by adding an implementation. The compositions left are those that the free energy of mixing is a function of, and a model whose count disagrees with its mixing law is refused. What the constraints fix is physics, given by the laws, and a model prints it: incompressibility fixes the species that fills the rest (the lattice, the solvent, the product), and electroneutrality the charged species then left (the electrons, the anion).
 
-**The variable that is solved for** is a different matter: solving for the cation, the anion or the free solvent gives the same model, but not the same behaviour of the solver. It is numerics, so it is not in the definition: it is an option of the build, `model.build(representation, solve_for={electrolyte: solvent})`, whose default is the variable each mixing law is written in (the ones of the models that reproduce the paper). The argument is reserved; other choices are implemented when a model needs them. This is the change of variables that the numerics decision under "Open questions" leaves room for.
+**The variable that is solved for** is a different matter: solving for the cation, the anion or the free solvent gives the same model, but not the same behaviour of the solver. It is numerics, so it is not in the definition: it is an option of the build, `net.Model(..., solve_for={electrolyte: solvent})`, whose default is the variable each mixing law is written in (the ones of the models that reproduce the paper). The argument is reserved; other choices are implemented when a model needs them. This is the change of variables that the numerics decision under "Open questions" leaves room for.
 
 | Phase | Electroneutrality gives | Incompressibility gives | Unknowns left |
 | --- | --- | --- | --- |
@@ -198,13 +202,6 @@ laws = net.Constitutive(
     ),
 )
 
-model = net.Model(
-    phases=[graphite, nmc, electrolyte],
-    reactions=[intercalation_n, intercalation_p],
-    constitutive=laws,
-    terminals=(graphite[e], nmc[e]),
-)
-
 # 5. Representation
 representation = net.PorousStack(
     layers=["negative electrode", "separator", "positive electrode"],
@@ -214,8 +211,15 @@ representation = net.PorousStack(
     uniform_in_particle=[e],
 )
 
-# 6. Build, then PyBaMM
-simulation = pybamm.Simulation(model.build(representation), parameter_values=values, experiment=experiment)
+# 6. The model, then PyBaMM
+model = net.Model(
+    phases=[graphite, nmc, electrolyte],
+    reactions=[intercalation_n, intercalation_p],
+    constitutive=laws,
+    representation=representation,
+    terminals=(graphite[e], nmc[e]),
+)
+simulation = pybamm.Simulation(model, parameter_values=values, experiment=experiment)
 ```
 
 **Target script: adding the SEI.** The test of the design is that the layer is an addition to the script above.
@@ -378,7 +382,7 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
 
 14. The redesign of the API, to the section "API design" above, on branch `api-redesign`. The state before it is tagged `v0.1.0`, for comparison and for the swap. The old API stays alongside the new one until step 14f, and the tests against `full_system_sei` are not touched. Steps, each stopping for review:
 
-    - **14a. Declarations** (done). `pybamm_net.definition`: `Region`, `Species`, `Phase`, `phase[species]` (a `Constituent`) and `Reaction` from an equation, exported at the top of the package. Pure data, and a test checks that importing it does not import PyBaMM. Notebook 11.
+    - **14a. Declarations** (done). `pybamm_net.definition`: `Region`, `Species`, `Phase`, `phase[species]` (a `Constituent`) and `Reaction` from an equation, exported at the top of the package. Pure data, and a test checks that it imports nothing but the standard library. Notebook 11.
         - A reaction gives its signed stoichiometry, the charge each phase gains, its phases and its regions. Conservation of charge is checked. Coefficients are integers or fractions, so that the check is exact.
         - **The current is derived, not declared.** The old `Reaction` took `current=(a, b)`; now the direction of `>>` and the charges give the charge each phase gains. "Anodic" cannot be checked in a definition, which does not know which phase is on the side of the active material: a reaction written the other way has a rate of the other sign and nothing else changes.
         - **Finding:** the old declarations were not all written in the same direction. Electron transfer was written in the anodic direction and the other four in the cathodic one. All five are now anodic; in particular electron transfer is `sei[e] >> graphite[e]`.
@@ -390,7 +394,16 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - The count gives the unknowns of the three phases of the paper: one occupancy and the potential each. The thickness of the layer is not derived (open point above).
         - `Model` takes phases, reactions and laws. Terminals and the build are not part of it yet.
         - **Reworked after review** (Dec 19, 2026), as the section "API design" now describes: laws by keyword in `PhaseLaws`, `ReactionLaws` and `Defaults` in place of lists; the rule that every species is accounted for, with `Immobile` and the `medium` of `TwoCarrierTransport`; the slot `volume` with `VolumeConserving`; the line `fixed:` in a printed model; and one error, `IncompleteModelError`, that lists everything missing.
-    - **14c. Build, one particle.** The smallest representation, a sphere against a reservoir: derived balance, boundary condition, initial condition, events, variables, parameter names. Check: equal to the particle built by hand.
+    - **14c. Build, one particle** (done). `net.Model(phases=, reactions=, constitutive=, representation=net.SingleParticle(sphere=, reservoir=))` is a PyBaMM model that `pybamm.Simulation` solves: the balance of the lithium along the radius, the reactions as its condition on the surface, the initial condition, the events (also on the surface value), the output variables and the parameters. Notebook 13.
+        - **Reworked after review** (Dec 19, 2026): the model is built when it is made, and the formulation of step 14b is `net.Definition`; see "Formulation and backend" in the section "API design".
+        - **Layout.** `pybamm_net/representation.py` holds the representations, as data. `pybamm_net/builder/` holds `Model` and is the only place where a definition meets PyBaMM: it gives the declared laws their equations with the pieces of the layers below (`Balance`, `Exchange`, the mixing functions, the transport closures, `butler_volmer`), which are unchanged.
+        - **Check:** equal to the particle built by hand with the old API to 1e-9 (occupancy, its mean, current density, equilibrium potential). Lithium is conserved on 5 points to the accuracy of the test. A reaction turned round, with the Gibbs energy of the other sign and the transfer coefficients swapped, gives the same lithium.
+        - **Parameter names** are generated from the names in the definition, in PyBaMM's wording: "Maximum concentration in graphite [mol.m-3]", "Initial concentration in graphite [mol.m-3]", "Graphite reference diffusivity [m2.s-1]", "Graphite lattice-gas interaction parameter [-]", "Electrolyte solvation number [-]", "Intercalation dimensionless reaction Gibbs energy [-]", "Intercalation exchange-current density [A.m-2]", "Intercalation charge-transfer coefficient [-]", "Negative particle radius [m]" (from the region), and PyBaMM's own "Reference temperature [K]" and "Voltage function [V]". A phase called "negative electrode" would get PyBaMM's "Maximum concentration in negative electrode [mol.m-3]". `model.describe_parameters()` says what each one is, and those of a reaction state its equation and what happens to them if it is turned round.
+        - **The driving force of a reaction**, in the direction as written. For a reaction that puts the charge q > 0 into phase b and takes it from phase a, η = (φ_a − φ_b) − U with U = (RT/(qF))(Δg + Σ ν ln a), Δg the Gibbs energy as written, and the current density from a to b is positive forwards. So the overpotential and the equilibrium potential also change sign with the direction; the docstring of `Reaction` says so.
+        - **The activity of each species** follows from the laws: the species whose occupancy is the unknown has f(y); one that balances its charge has the same (the anion, the electrons of the SEI); one that balances a fixed charge has none (the electrons of an active material); the species that fills the rest has what the mixing function says (the free solvent).
+        - **The potential is given, and the current is a result.** With one particle and no second electrode there are no terminals and no `pybamm.Experiment`: those come with the cell, in 14d. The potential is "Voltage function [V]", a number or a function of time.
+        - **Not built yet, and said so by `NotImplementedError`:** `RedlichKister`, `OneWay` and `Equilibrium`, reactions that move no charge or that make a species that does not move, and `solve_for=`.
+        - **Internals.** The build makes a phase of the old kind (one mobile species, a scale) to give to `Balance`. That is the seam to remove in 14f.
     - **14d. Build, the cell.** `PorousStack` without layers. Check: equal to `FullCell`.
     - **14e. Build, the SEI.** Shells in the representation, growth from the balance of the product. Check: equal to `FullCellWithSEI`, and the three figures.
     - **14f. Removal.** Prebuilt models become functions over the new API; the old user-facing classes go; notebooks and `docs/API_SUMMARY.md` are rewritten.

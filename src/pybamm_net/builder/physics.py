@@ -1,0 +1,200 @@
+"""The equations of the laws that a definition declares, from the constitutive
+and reaction layers, with their parameters named."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from .. import constitutive
+from ..constitutive.thermodynamics import F, R
+from ..definition import (
+    ButlerVolmer,
+    Constituent,
+    LatticeGas,
+    Phase,
+    Reaction,
+    ResolvedPhase,
+    ResolvedReaction,
+    SolvationMixture,
+    VolumeConserving,
+)
+from ..reactions import butler_volmer
+from .parameters import Parameters, title
+
+
+def not_built(what: str) -> NotImplementedError:
+    return NotImplementedError(f"{what} cannot be built yet")
+
+
+def mixing_function(
+    resolved: ResolvedPhase, parameters: Parameters
+) -> constitutive.MixingFunction:
+    """The mixing function of a phase, with its parameters."""
+    law, phase = resolved.laws.mixing, resolved.phase
+    if isinstance(law, LatticeGas):
+        return constitutive.LatticeGas(
+            beta=parameters(
+                f"{title(phase.name)} lattice-gas interaction parameter [-]",
+                f"Interaction parameter beta of the lattice gas of {law.guest} on "
+                f"{law.host} in {phase}; zero for an ideal lattice",
+            )
+        )
+    if isinstance(law, SolvationMixture):
+        return constitutive.SolvationMixture(
+            kappa=parameters(
+                f"{title(phase.name)} solvation number [-]",
+                f"Number of molecules of {law.solvent} that each ion binds in {phase}",
+            )
+        )
+    raise not_built(f"{law} of phase {phase.name!r}")
+
+
+def site_concentration(phase: Phase, parameters: Parameters):
+    """The concentration that makes the occupancies of a phase: of the sites
+    of a lattice, or of all the molecules of a mixture [mol.m-3]."""
+    return parameters(
+        f"Maximum concentration in {phase} [mol.m-3]",
+        f"Concentration of sites in {phase}: its occupancies are concentrations "
+        "divided by this",
+    )
+
+
+def initial_occupancy(resolved: ResolvedPhase, parameters: Parameters):
+    """The initial occupancy of the composition of a phase."""
+    phase = resolved.phase
+    (species,) = resolved.unknowns.compositions
+    return parameters(
+        f"Initial concentration in {phase} [mol.m-3]",
+        f"Initial concentration of {species} in {phase}",
+    ) / site_concentration(phase, parameters)
+
+
+def log_activity(
+    constituent: Constituent,
+    resolved: ResolvedPhase,
+    mixing: constitutive.MixingFunction,
+    y,
+):
+    """Logarithm of the activity of a species of a phase at the occupancy y.
+
+    * The species whose occupancy is y has the mixing function f(y).
+    * So does a species that balances its charge: by electroneutrality the two
+      have the same occupancy (the anion of an electrolyte).
+    * A species that balances a charge that is fixed has a fixed occupancy
+      itself, and no mixing term (the electrons of an active material).
+    * The species that fills the rest has what the mixing function says of it
+      (the free solvent of a solvation mixture), and otherwise none.
+    """
+    species, law = constituent.species, resolved.laws.mixing
+    (unknown,) = resolved.unknowns.compositions
+    if species == unknown:
+        return mixing.f(y)
+    if species == law.filler:
+        declared = mixing.species_log_activities(y)
+        role = "solvent" if isinstance(law, SolvationMixture) else None
+        return declared.get(role, 0.0)
+    return mixing.f(y) if unknown.charge * species.charge < 0 else 0.0
+
+
+@dataclass(frozen=True)
+class Interface:
+    """A reaction that moves charge between two phases, with its potentials.
+
+    For a reaction that puts the charge q > 0 into phase b each time it runs
+    forwards, taking it from phase a,
+
+        eta = (phi_a - phi_b) - U,    U = (R T / (q F)) (delta_g + sum nu ln a),
+
+    with delta_g the Gibbs energy of the reaction as written, in units of R T,
+    and the sum over its species. A positive eta drives it forwards.
+
+    Attributes
+    ----------
+    reaction
+        The reaction.
+    source, sink
+        The phases a and b.
+    charge
+        q.
+    equilibrium_potential
+        U [V].
+    overpotential
+        eta [V].
+    current_density
+        The current density from a to b [A.m-2], positive when the reaction
+        runs forwards.
+    """
+
+    reaction: Reaction
+    source: Phase
+    sink: Phase
+    charge: Any
+    equilibrium_potential: Any
+    overpotential: Any
+    current_density: Any
+
+    @property
+    def rate(self):
+        """Rate of the reaction per unit area of interface [mol.m-2.s-1],
+        positive forwards."""
+        return self.current_density / (self.charge * F)
+
+    def production(self, constituent: Constituent):
+        """Moles of a species made per unit area and time [mol.m-2.s-1]."""
+        return self.reaction.coefficient(constituent) * self.rate
+
+
+def interface(
+    resolved: ResolvedReaction,
+    log_activities: dict[Constituent, Any],
+    potentials: dict[Phase, Any],
+    T,
+    parameters: Parameters,
+) -> Interface:
+    """The potentials and the current density of a reaction, from the
+    logarithms of the activities of its species and the potentials of its
+    phases."""
+    reaction, laws = resolved.reaction, resolved.laws
+    if not isinstance(laws.volume, VolumeConserving):
+        raise not_built(f"{laws.volume} of reaction {reaction.name!r}")
+    if len(reaction.phases) != 2 or reaction.charge_into(reaction.phases[0]) == 0:
+        raise not_built(
+            f"Reaction {reaction.name!r}, which does not move charge between two "
+            "phases,"
+        )
+    first, second = reaction.phases
+    forwards = reaction.charge_into(second) > 0
+    source, sink = (first, second) if forwards else (second, first)
+    charge = reaction.charge_into(sink)
+
+    Name = title(reaction.name)
+    written = f"of {reaction.equation}, as written"
+    delta_g = parameters(
+        f"{Name} dimensionless reaction Gibbs energy [-]",
+        f"Gibbs energy {written}, in units of R T; it changes sign if the "
+        "equation is turned round",
+    )
+    mixing = sum(nu * log_activities[c] for c, nu in reaction.stoichiometry.items())
+    U = R * T / (charge * F) * (delta_g + mixing)
+    eta = potentials[source] - potentials[sink] - U
+
+    if not isinstance(laws.kinetics, ButlerVolmer):
+        raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
+    j0 = parameters(
+        f"{Name} exchange-current density [A.m-2]",
+        f"Exchange-current density {written}; it does not depend on the direction",
+    )
+    alpha = parameters(
+        f"{Name} charge-transfer coefficient [-]",
+        f"Charge-transfer coefficient alpha of the backward direction {written}: "
+        "the forward one has 1 - alpha, and the two swap if the equation is "
+        "turned round",
+    )
+    return Interface(
+        reaction=reaction,
+        source=source,
+        sink=sink,
+        charge=charge,
+        equilibrium_potential=U,
+        overpotential=eta,
+        current_density=butler_volmer(j0, eta, T, alpha),
+    )

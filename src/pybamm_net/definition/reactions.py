@@ -28,7 +28,10 @@ class Reaction:
 
     * the sign of the rate, and of :meth:`coefficient` and :meth:`charge_into`;
     * the sign of the Gibbs energy of the reaction and of its driving force
-      (its equilibrium constant becomes its inverse);
+      (its equilibrium constant becomes its inverse), and with them the signs
+      of its overpotential and of its equilibrium potential, which are
+      measured from the phase that loses positive charge to the one that
+      gains it;
     * which part of its kinetics is "forward": the two transfer coefficients
       of a Butler-Volmer law swap, and so does the direction of a one-way law.
 

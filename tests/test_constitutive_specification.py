@@ -1,8 +1,5 @@
 """The constitutive specification of a model: slots, defaults, unknowns."""
 
-import subprocess
-import sys
-
 import pytest
 
 import pybamm_net as net
@@ -329,7 +326,7 @@ def test_everything_missing_is_reported_at_once():
         {GRAPHITE: partial}, defaults=net.Defaults(mechanics=net.Incompressible())
     )
     with pytest.raises(net.IncompleteModelError) as error:
-        net.Model([GRAPHITE, ELECTROLYTE], [INTERCALATION], laws)
+        net.Definition([GRAPHITE, ELECTROLYTE], [INTERCALATION], laws)
     assert str(error.value).splitlines() == [
         "Laws are missing. State them, or give a default where one can be given.",
         "  graphite:      no law of charge; lattice has no transport law; "
@@ -397,7 +394,7 @@ def test_electroneutrality_needs_charges_that_cancel():
         net.Constitutive({GRAPHITE: swapped}, defaults=DEFAULTS).of_phase(GRAPHITE)
 
 
-# The model ----------------------------------------------------------------------
+# The definition ----------------------------------------------------------------------
 
 SEI_REACTIONS = [SEI_INTERCALATION, ELECTRON_TRANSFER, ION_TRANSFER, FORMATION]
 SEI_REACTION_LAWS = {
@@ -406,12 +403,14 @@ SEI_REACTION_LAWS = {
 }
 
 
-def model(phases=(GRAPHITE, ELECTROLYTE, SEI), reactions=SEI_REACTIONS, laws=None):
-    return net.Model(phases, reactions, constitutive(SEI_REACTION_LAWS | (laws or {})))
+def defined(phases=(GRAPHITE, ELECTROLYTE, SEI), reactions=SEI_REACTIONS, laws=None):
+    return net.Definition(
+        phases, reactions, constitutive(SEI_REACTION_LAWS | (laws or {}))
+    )
 
 
-def test_model_resolves_its_laws():
-    sei_cell = model()
+def test_definition_resolves_its_laws():
+    sei_cell = defined()
     assert sei_cell.laws(SEI).laws.mixing == net.LatticeGas(LI_ION, PRODUCT)
     assert sei_cell.laws(ELECTRON_TRANSFER).laws.kinetics == net.Equilibrium()
     assert sei_cell.laws(ION_TRANSFER).laws.kinetics == net.ButlerVolmer()
@@ -423,8 +422,8 @@ def test_model_resolves_its_laws():
     }
 
 
-def test_model_prints_what_was_resolved():
-    printed = str(model())
+def test_definition_prints_what_was_resolved():
+    printed = str(defined())
     assert (
         "SEI (SEI product, Li+, e-)\n"
         "  mixing: LatticeGas(guest=Li+, host=SEI product)\n"
@@ -456,20 +455,15 @@ def test_model_prints_what_was_resolved():
     ) in printed
 
 
-def test_model_is_checked_to_be_consistent():
+def test_definition_is_checked_to_be_consistent():
     with pytest.raises(ValueError, match="phase 'SEI', which is not a phase of the"):
-        model(phases=[GRAPHITE, ELECTROLYTE])
+        defined(phases=[GRAPHITE, ELECTROLYTE])
     with pytest.raises(ValueError, match="Laws are given for reaction 'intercalat"):
-        model(laws={INTERCALATION: net.ReactionLaws()})
+        defined(laws={INTERCALATION: net.ReactionLaws()})
     with pytest.raises(ValueError, match="more than one phase called 'SEI'"):
-        model(phases=[GRAPHITE, ELECTROLYTE, SEI, net.Phase("SEI", PORES, [LI])])
+        defined(phases=[GRAPHITE, ELECTROLYTE, SEI, net.Phase("SEI", PORES, [LI])])
     with pytest.raises(ValueError, match="more than one reaction called 'formation'"):
-        model(reactions=[FORMATION, FORMATION])
+        defined(reactions=[FORMATION, FORMATION])
     other = net.Phase("binder", PORES, [LI])
     with pytest.raises(ValueError, match="more than one phase in region 'pores'"):
-        model(phases=[GRAPHITE, ELECTROLYTE, SEI, other])
-
-
-def test_specification_does_not_import_pybamm():
-    code = "import sys, pybamm_net; sys.exit('pybamm' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+        defined(phases=[GRAPHITE, ELECTROLYTE, SEI, other])

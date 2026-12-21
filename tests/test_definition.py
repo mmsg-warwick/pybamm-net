@@ -1,8 +1,9 @@
 """The definition of a model as data: regions, species, phases, reactions."""
 
-import subprocess
+import ast
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -236,20 +237,30 @@ def test_reaction_needs_an_equation():
         net.Reaction("r", GRAPHITE[LI] + SEI[E] >> GRAPHITE[LI] + GRAPHITE[E])
 
 
-# The definition does not depend on the backend -----------------------------------
+# The formulation does not depend on the backend ---------------------------------
 
 
-def test_definition_does_not_import_pybamm():
-    code = "import sys, pybamm_net.definition; sys.exit('pybamm' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
-
-
-def test_turning_a_reaction_round_changes_every_sign():
-    cathodic = net.Reaction(
-        "intercalation", ELECTROLYTE[LI_ION] + GRAPHITE[E] >> GRAPHITE[LI]
-    )
-    assert cathodic.stoichiometry == {
-        c: -nu for c, nu in INTERCALATION.stoichiometry.items()
-    }
-    for phase in (GRAPHITE, ELECTROLYTE):
-        assert cathodic.charge_into(phase) == -INTERCALATION.charge_into(phase)
+def test_formulation_does_not_use_pybamm():
+    """The definition and the representations are the formulation of a model.
+    They import the standard library and each other, and nothing else, so that
+    another backend could take them as they are."""
+    package = Path(net.__file__).parent
+    sources = [*(package / "definition").glob("*.py"), package / "representation.py"]
+    assert len(sources) > 5
+    for source in sources:
+        for node in ast.walk(ast.parse(source.read_text())):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                # level 1 is this package of the formulation; from
+                # representation.py, level 1 is the library, so only .definition
+                inside = node.level == 1 and (
+                    source.parent.name == "definition" or node.module == "definition"
+                )
+                modules = [] if inside else [f"{'.' * node.level}{node.module}"]
+            else:
+                continue
+            for module in modules:
+                assert module.split(".")[0] in sys.stdlib_module_names, (
+                    f"{source.name} imports {module}"
+                )

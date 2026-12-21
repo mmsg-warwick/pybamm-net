@@ -2,11 +2,13 @@
 
 from importlib.metadata import version
 
+from .builder import Model
 from .definition import (
     ButlerVolmer,
     Conduction,
     Constitutive,
     Defaults,
+    Definition,
     Electroneutral,
     Equilibrium,
     Immobile,
@@ -14,7 +16,6 @@ from .definition import (
     Incompressible,
     LatticeDiffusion,
     LatticeGas,
-    Model,
     OneWay,
     Phase,
     PhaseLaws,
@@ -28,6 +29,7 @@ from .definition import (
     VolumeConserving,
 )
 from .entry_point import EntryPoints
+from .representation import SingleParticle
 
 __version__ = version("pybamm-net")
 
@@ -41,6 +43,7 @@ __all__ = [
     "Conduction",
     "Constitutive",
     "Defaults",
+    "Definition",
     "Electroneutral",
     "Equilibrium",
     "Immobile",
@@ -56,6 +59,7 @@ __all__ = [
     "ReactionLaws",
     "RedlichKister",
     "Region",
+    "SingleParticle",
     "SolvationMixture",
     "Species",
     "TwoCarrierTransport",

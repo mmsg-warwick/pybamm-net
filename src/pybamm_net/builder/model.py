@@ -1,0 +1,166 @@
+"""A model: a definition built into a PyBaMM model for a representation of its
+geometry."""
+
+from collections.abc import Iterable
+
+import pybamm
+
+from ..definition import (
+    Constitutive,
+    Definition,
+    Phase,
+    Reaction,
+    ResolvedPhase,
+    ResolvedReaction,
+    Unknowns,
+)
+from ..representation import SingleParticle
+from .single_particle import build_single_particle
+
+
+class Model(pybamm.BaseModel):
+    """A model, made from what is in it, its laws and a representation of its
+    geometry. It is a PyBaMM model, ready to be solved::
+
+        model = net.Model(
+            phases=..., reactions=..., constitutive=..., representation=...
+        )
+        pybamm.Simulation(model, parameter_values=...).solve(...)
+
+    Its equations, initial conditions, events and output variables are derived
+    when it is made, and its parameters are named and described.
+    ``print(model)`` shows the laws of every phase and reaction as they were
+    resolved, what they leave to solve for, and the representation.
+
+    Parameters
+    ----------
+    phases
+        The phases.
+    reactions
+        The reactions. Their species must be in those phases.
+    constitutive
+        The laws of each phase and of each reaction.
+    representation
+        How the regions are realised, such as
+        :class:`~pybamm_net.SingleParticle`.
+    solve_for
+        Reserved for the choice of the variables that are solved for, which is
+        a matter of numerics and does not change the model. Each occupancy is
+        the one its free energy of mixing is written in.
+    name
+        Name of the PyBaMM model; one is made from the phases if not given.
+
+    Attributes
+    ----------
+    definition
+        The :class:`~pybamm_net.Definition` of the model: its phases,
+        reactions and laws, without the representation and without PyBaMM.
+    representation
+        The representation of its geometry.
+    parameter_descriptions
+        What each of its parameters is, under its name. A parameter of a
+        reaction says which equation it is for: its value depends on the
+        direction in which the reaction is written.
+    """
+
+    def __init__(
+        self,
+        phases: Iterable[Phase],
+        reactions: Iterable[Reaction],
+        constitutive: Constitutive,
+        representation,
+        solve_for=None,
+        name: str | None = None,
+    ):
+        self._build(
+            Definition(phases, reactions, constitutive), representation, solve_for, name
+        )
+
+    @classmethod
+    def from_definition(
+        cls, definition: Definition, representation, solve_for=None, name=None
+    ) -> "Model":
+        """The model of a definition that already exists, for a representation
+        of its geometry."""
+        model = cls.__new__(cls)
+        model._build(definition, representation, solve_for, name)
+        return model
+
+    def _build(self, definition, representation, solve_for, name):
+        if not isinstance(definition, Definition):
+            msg = f"A model is built from a Definition, not from {definition!r}"
+            raise TypeError(msg)
+        if solve_for is not None:
+            msg = (
+                "solve_for is reserved for the choice of the variables that are "
+                "solved for, and is not implemented: each occupancy is the one its "
+                "free energy of mixing is written in"
+            )
+            raise NotImplementedError(msg)
+        if not isinstance(representation, SingleParticle):
+            msg = f"Cannot build a model for the representation {representation!r}"
+            raise TypeError(msg)
+        super().__init__(name or "model")
+        self.definition = definition
+        self.representation = representation
+        self.parameter_descriptions: dict[str, str] = {}
+        self._geometry: dict = {}
+        self._var_pts: dict = {}
+        build_single_particle(self)
+        if name is None:
+            self.name = self._default_name
+
+    # The definition ---------------------------------------------------------------
+
+    @property
+    def phases(self) -> tuple[Phase, ...]:
+        """The phases of the model."""
+        return self.definition.phases
+
+    @property
+    def reactions(self) -> tuple[Reaction, ...]:
+        """The reactions of the model."""
+        return self.definition.reactions
+
+    def laws(self, declared: Phase | Reaction) -> ResolvedPhase | ResolvedReaction:
+        """The laws of a phase or of a reaction, with the defaults taken."""
+        return self.definition.laws(declared)
+
+    @property
+    def unknowns(self) -> dict[Phase, Unknowns]:
+        """What is left to solve for in each phase, once its laws are known."""
+        return self.definition.unknowns
+
+    def __str__(self) -> str:
+        return f"{self.definition}\n\nRepresentation\n\n{self.representation}"
+
+    # The parameters ---------------------------------------------------------------
+
+    def describe_parameters(self) -> str:
+        """The parameters of the model, each with what it is."""
+        return "\n".join(
+            f"{name}\n    {description}"
+            for name, description in self.parameter_descriptions.items()
+        )
+
+    # What PyBaMM needs to solve it ------------------------------------------------
+
+    @property
+    def default_geometry(self):
+        return pybamm.Geometry(self._geometry)
+
+    @property
+    def default_var_pts(self):
+        return dict(self._var_pts)
+
+    @property
+    def default_submesh_types(self):
+        return dict.fromkeys(self._geometry, pybamm.Uniform1DSubMesh)
+
+    @property
+    def default_spatial_methods(self):
+        return {name: pybamm.FiniteVolume() for name in self._geometry}
+
+    @property
+    def default_solver(self):
+        return pybamm.IDAKLUSolver()
