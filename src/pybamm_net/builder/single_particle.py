@@ -38,6 +38,12 @@ def build_single_particle(built) -> None:
     surface. Nothing is solved for in the reservoir.
     """
     model, representation = built.definition, built.representation
+    if model.terminals is not None:
+        msg = (
+            "SingleParticle has no terminals: the potential of the particle "
+            "against the reservoir is given"
+        )
+        raise ValueError(msg)
     particle = _phase_of(model, representation.sphere, "sphere")
     reservoir = _phase_of(model, representation.reservoir, "reservoir")
     if len(model.phases) != 2:
@@ -149,8 +155,8 @@ def build_single_particle(built) -> None:
         f"{Particle} surface occupancy of {species}": y_surface,
         f"{Particle} mean occupancy of {species}": balance.density / c_max,
         f"{Particle} concentration of {species} [mol.m-3]": c_max * y,
-        f"{Particle} potential [V]": voltage,
-        f"{title(reservoir.name)} potential [V]": potentials[reservoir],
+        f"{Particle} electrostatic potential [V]": voltage,
+        f"{title(reservoir.name)} electrostatic potential [V]": potentials[reservoir],
         "Voltage [V]": voltage,
         "Time [s]": pybamm.t,
     }

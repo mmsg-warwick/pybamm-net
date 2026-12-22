@@ -6,6 +6,7 @@ from collections.abc import Iterable
 import pybamm
 
 from ..definition import (
+    Constituent,
     Constitutive,
     Definition,
     Phase,
@@ -14,11 +15,15 @@ from ..definition import (
     ResolvedReaction,
     Unknowns,
 )
-from ..representation import SingleParticle
+from ..representation import PorousStack, SingleParticle
+from .porous_stack import build_porous_stack
 from .single_particle import build_single_particle
 
+#: What writes the equations of a model, for each representation.
+BUILDERS = {SingleParticle: build_single_particle, PorousStack: build_porous_stack}
 
-class Model(pybamm.BaseModel):
+
+class Model(pybamm.lithium_ion.BaseModel):
     """A model, made from what is in it, its laws and a representation of its
     geometry. It is a PyBaMM model, ready to be solved::
 
@@ -42,7 +47,14 @@ class Model(pybamm.BaseModel):
         The laws of each phase and of each reaction.
     representation
         How the regions are realised, such as
-        :class:`~pybamm_net.SingleParticle`.
+        :class:`~pybamm_net.SingleParticle` or :class:`~pybamm_net.PorousStack`.
+    terminals
+        Two charged species, each of a phase, through which the outside is
+        connected to the model, such as ``(graphite[e], nmc[e])``: the
+        potential of the first is the reference, the voltage is that of the
+        second against the first, and a positive current leaves through the
+        second. With terminals the model is driven by "Current function [A]"
+        or by a ``pybamm.Experiment``.
     solve_for
         Reserved for the choice of the variables that are solved for, which is
         a matter of numerics and does not change the model. Each occupancy is
@@ -69,12 +81,12 @@ class Model(pybamm.BaseModel):
         reactions: Iterable[Reaction],
         constitutive: Constitutive,
         representation,
+        terminals: tuple[Constituent, Constituent] | None = None,
         solve_for=None,
         name: str | None = None,
     ):
-        self._build(
-            Definition(phases, reactions, constitutive), representation, solve_for, name
-        )
+        definition = Definition(phases, reactions, constitutive, terminals)
+        self._build(definition, representation, solve_for, name)
 
     @classmethod
     def from_definition(
@@ -97,16 +109,22 @@ class Model(pybamm.BaseModel):
                 "free energy of mixing is written in"
             )
             raise NotImplementedError(msg)
-        if not isinstance(representation, SingleParticle):
+        if type(representation) not in BUILDERS:
             msg = f"Cannot build a model for the representation {representation!r}"
             raise TypeError(msg)
-        super().__init__(name or "model")
+        # PyBaMM's experiments drive a battery model through its circuit, and
+        # the lithium-ion base model is the one that has it. Nothing here is
+        # specific to lithium.
+        super().__init__(name=name or "model")
+        # PyBaMM's electrode state-of-health solver reads open-circuit
+        # potentials under the names of its own models
+        self.calc_esoh = False
         self.definition = definition
         self.representation = representation
         self.parameter_descriptions: dict[str, str] = {}
         self._geometry: dict = {}
         self._var_pts: dict = {}
-        build_single_particle(self)
+        BUILDERS[type(representation)](self)
         if name is None:
             self.name = self._default_name
 

@@ -395,8 +395,8 @@ def test_what_is_not_implemented_says_so():
     redlich_kister = net.PhaseLaws(
         mixing=net.RedlichKister(LI, LATTICE), transport=GRAPHITE_LAWS.transport
     )
-    with pytest.raises(NotImplementedError, match=r"RedlichKister.*cannot be built"):
-        particle(laws={GRAPHITE: redlich_kister})
+    model = particle(laws={GRAPHITE: redlich_kister})
+    assert "Graphite Redlich-Kister coefficient 1 [-]" in model.parameter_descriptions
     neutral = net.Reaction("exchange", GRAPHITE[LI] >> ELECTROLYTE[SOLVENT])
     with pytest.raises(NotImplementedError, match="does not move charge"):
         particle(neutral)

@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 
 from .constitutive import Constitutive, ResolvedPhase, ResolvedReaction, Unknowns
-from .declarations import Phase
+from .declarations import Constituent, Phase
 from .reactions import Reaction
 
 
@@ -29,6 +29,13 @@ class Definition:
         The reactions. Their species must be in those phases.
     constitutive
         The laws of each phase and of each reaction.
+    terminals
+        Two charged species, each of a phase, that the outside can take from
+        the model and give to it: the electrons of the two electrodes of a
+        cell. The potential of the phase of the first is the reference, zero.
+        The voltage is that of the second against the first, and a positive
+        current leaves the model through the second. A model with nothing
+        connected to it has none.
     """
 
     def __init__(
@@ -36,6 +43,7 @@ class Definition:
         phases: Iterable[Phase],
         reactions: Iterable[Reaction],
         constitutive: Constitutive,
+        terminals: tuple[Constituent, Constituent] | None = None,
     ):
         self.phases = tuple(phases)
         self.reactions = tuple(reactions)
@@ -71,6 +79,36 @@ class Definition:
         self._reactions = {
             reaction: constitutive.of_reaction(reaction) for reaction in self.reactions
         }
+        self.terminals = self._checked_terminals(terminals)
+
+    def _checked_terminals(self, terminals):
+        if terminals is None:
+            return None
+        terminals = tuple(terminals)
+        if len(terminals) != 2 or not all(
+            isinstance(terminal, Constituent) for terminal in terminals
+        ):
+            msg = (
+                "terminals are two species, each of a phase, such as "
+                f"(graphite[e], nmc[e]); got {terminals!r}"
+            )
+            raise TypeError(msg)
+        for terminal in terminals:
+            if terminal.phase not in self.phases:
+                msg = (
+                    f"Terminal {terminal} is of phase {terminal.phase.name!r}, "
+                    "which is not a phase of the model"
+                )
+                raise ValueError(msg)
+            if terminal.species.charge == 0:
+                msg = f"Terminal {terminal} carries no charge, so no current"
+                raise ValueError(msg)
+        if terminals[0].phase == terminals[1].phase:
+            msg = (
+                f"The two terminals are of the same phase, {terminals[0].phase.name!r}"
+            )
+            raise ValueError(msg)
+        return terminals
 
     def laws(self, declared: Phase | Reaction) -> ResolvedPhase | ResolvedReaction:
         """The laws of a phase or of a reaction, with the defaults taken."""
@@ -90,4 +128,13 @@ class Definition:
             lines += ["", "Reactions"]
         for laws in self._reactions.values():
             lines += ["", str(laws)]
+        if self.terminals is not None:
+            first, second = self.terminals
+            lines += [
+                "",
+                "Terminals",
+                "",
+                f"{first}: the reference of the potential",
+                f"{second}: a positive current leaves through it",
+            ]
         return "\n".join(lines)

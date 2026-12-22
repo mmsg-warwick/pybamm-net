@@ -162,16 +162,16 @@ import pybamm
 import pybamm_net as net
 
 # 1. Regions
-negative_particles = net.Region("negative particles")
-positive_particles = net.Region("positive particles")
+negative_particle = net.Region("negative particle")
+positive_particle = net.Region("positive particle")
 pores = net.Region("pores")
 
 # 2. Species and phases
 lattice, Li, e = net.Species("lattice", charge=1), net.Species("Li"), net.Species("e-", charge=-1)
 solvent, Li_ion, anion = net.Species("solvent"), net.Species("Li+", charge=1), net.Species("anion", charge=-1)
 
-graphite = net.Phase("graphite", negative_particles, [lattice, Li, e])
-nmc = net.Phase("NMC", positive_particles, [lattice, Li, e])
+graphite = net.Phase("graphite", negative_particle, [lattice, Li, e])
+nmc = net.Phase("NMC", positive_particle, [lattice, Li, e])
 electrolyte = net.Phase("electrolyte", pores, [solvent, Li_ion, anion])
 
 # 3. Couplings, in the anodic direction
@@ -206,7 +206,7 @@ laws = net.Constitutive(
 representation = net.PorousStack(
     layers=["negative electrode", "separator", "positive electrode"],
     pores=pores,
-    spheres={negative_particles: "negative electrode", positive_particles: "positive electrode"},
+    spheres={negative_particle: "negative electrode", positive_particle: "positive electrode"},
     effective=net.Bruggeman(),
     uniform_in_particle=[e],
 )
@@ -243,14 +243,14 @@ formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + elec
 #     electron_transfer: net.ReactionLaws(kinetics=net.Equilibrium()),
 #     formation: net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "backward")),
 
-representation = net.PorousStack(..., shells={layer: negative_particles})
+representation = net.PorousStack(..., shells={layer: negative_particle})
 ```
 
 **Prebuilt models** (`FullCell`, `FullCellWithSEI`) become functions that return such a definition with a default representation and parameter set.
 
 **Open points.**
 
-- The notation for terminals, `terminals=(graphite[e], nmc[e])`: kept for now, not liked.
+- The notation for terminals, `terminals=(graphite[e], nmc[e])`: kept for now (confirmed Dec 22, 2026, with terminals as part of the definition). It is enough for a stack, where the terminals sit at its two ends; a geometry in more dimensions will need to say where they are, and the notation is to be revisited then.
 - A simpler way to assemble a cell from components (electrodes, separator, layers): postponed.
 - Shortcuts for declaring species and for common sets of laws: later.
 - **The extent of a region is not derived yet.** The table above lists the thickness of the SEI among its unknowns, but the specification does not find it. The rule is now stated, by `VolumeConserving`: a reaction moves volume from one region to the other. What is left for step 14e, from the theory, is which species carry volume (the product does, lithium on a lattice does not) and how much.
@@ -404,7 +404,17 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **The potential is given, and the current is a result.** With one particle and no second electrode there are no terminals and no `pybamm.Experiment`: those come with the cell, in 14d. The potential is "Voltage function [V]", a number or a function of time.
         - **Not built yet, and said so by `NotImplementedError`:** `RedlichKister`, `OneWay` and `Equilibrium`, reactions that move no charge or that make a species that does not move, and `solve_for=`.
         - **Internals.** The build makes a phase of the old kind (one mobile species, a scale) to give to `Balance`. That is the seam to remove in 14f.
-    - **14d. Build, the cell.** `PorousStack` without layers. Check: equal to `FullCell`.
+    - **14d. Build, the cell** (done). `net.Model(..., representation=net.PorousStack(...), terminals=(graphite[e], nmc[e]))` is the cell: the balance of lithium in the particles of each electrode, the balance of charge of each active material, the two balances of the electrolyte along the stack, the conditions at the terminals, the initial potentials, the events and the circuit variables that `pybamm.Experiment` reads. Notebook 14.
+        - **Check:** equal to `FullCell(kinetics="explicit")` with its default parameter set, renamed: voltage, both particle occupancies, electrolyte concentration, potential and current density, both solid potentials, the interfacial current density and the capacity agree to 1e-9 (they are the same to rounding), and the totals of lithium to 1e-12. Against the default `FullCell`, which solves for the current density, the voltage agrees to 1e-6. An experiment (discharge, rest, charge to a voltage, hold, constant power) gives the durations, voltages and capacities of the one of `FullCell`.
+        - **`PorousStack(layers=, pores=, spheres=, effective=, uniform_in_particle=)`**, as in the target script. The layers are names in order; a layer need not have particles. `Bruggeman()` is the only rule so far.
+        - **Terminals are part of the definition** (`Definition(..., terminals=)`, printed with it), since they say nothing of shape: two charged species, each of a phase. The potential of the first is the reference; the voltage is that of the second against the first; a positive current leaves through the second. Where they sit is the representation's business: at the ends of the stack. With the terminals swapped the model is the same cell seen from the other side, which is tested.
+        - **Initial potentials** are those with every reaction at rest at the initial compositions: zero in the reference phase, and from there across each reaction by its equilibrium potential. A phase that no reaction connects to the reference is an error.
+        - **`net.Model` is now a `pybamm.lithium_ion.BaseModel`.** PyBaMM's experiments drive a battery model through its circuit, and only that base class has it (`param.Q`, `param.A_cc`). Nothing in the build is specific to lithium. To revisit if PyBaMM offers a neutral base.
+        - **Parameter names.** Geometric ones come from the names of the layers and regions, and with the names of the target script they are PyBaMM's: "Negative electrode thickness [m]", "Negative electrode porosity", "Negative electrode active material volume fraction", "Negative particle radius [m]" (so the region is "negative particle", singular), "Negative electrode Bruggeman coefficient (electrolyte)", and the cell's "Electrode width [m]", "Current function [A]", "Lower voltage cut-off [V]", and so on. The exponent of the rule is named by layer and phase, so that of the solid is "... Bruggeman coefficient (graphite)" where PyBaMM has "(electrode)". Physical ones are named after phases and reactions: "Graphite conductivity [S.m-1]", "Graphite Redlich-Kister coefficient k [-]", "Graphite enthalpy parameter [-]", "Graphite entropy parameter [-]", "Charge mobility in electrolyte [m2.V-1.s-1]", "Transference number of Li+ in electrolyte" (PyBaMM: "Cation transference number"; a general two-carrier phase has no cation).
+        - **Variable names.** "{Phase} electrostatic potential [V]" for every phase, the single particle included: "Electrolyte potential [V]" is PyBaMM's name for the potential against lithium, which is another quantity. "Total {species} in {phase} [mol]" per balance; the definition does not know that Li and Li+ are the same element, so there is no "Total lithium". Coordinates are named in full ("x_negative_electrode", "r_negative_particle"), because PyBaMM gives a meaning to "r_n" and "r_p".
+        - **Translation of the old parameter sets** is in the tests and in notebook 14 until 14f: renames, the sign of the two reaction Gibbs energies (the old intercalation is written towards the particle), and a charge-transfer coefficient per reaction.
+        - **Not built yet, and said so:** a potential that varies within a particle; a phase that is neither in spheres nor in the pores; a reaction that is not between a particle and the pores, or that makes a species without a balance; an electrolyte whose transport is not `TwoCarrierTransport` with the cation first; laws from measurements, and an exchange-current density that depends on composition (needed for the parameter set of the paper, so with 14e); the potentials against lithium of `FullCell` ("Electrolyte potential [V]", open-circuit potentials), which need a reference composition.
+        - **Internals.** As in 14c, the build makes phases of the old kind for `Balance` and `ChargeBalance`, and keeps them in a `Conservation`. `RedlichKister` is now built, also for the single particle.
     - **14e. Build, the SEI.** Shells in the representation, growth from the balance of the product. Check: equal to `FullCellWithSEI`, and the three figures.
     - **14f. Removal.** Prebuilt models become functions over the new API; the old user-facing classes go; notebooks and `docs/API_SUMMARY.md` are rewritten.
 

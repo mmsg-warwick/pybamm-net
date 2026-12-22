@@ -12,6 +12,7 @@ from ..definition import (
     LatticeGas,
     Phase,
     Reaction,
+    RedlichKister,
     ResolvedPhase,
     ResolvedReaction,
     SolvationMixture,
@@ -44,6 +45,27 @@ def mixing_function(
                 f"{title(phase.name)} solvation number [-]",
                 f"Number of molecules of {law.solvent} that each ion binds in {phase}",
             )
+        )
+    if isinstance(law, RedlichKister):
+        Name = title(phase.name)
+        return constitutive.RedlichKister(
+            A=tuple(
+                parameters(
+                    f"{Name} Redlich-Kister coefficient {k} [-]",
+                    f"Coefficient A{k} of the Redlich-Kister enthalpy of {law.guest} "
+                    f"on {law.host} in {phase}",
+                )
+                for k in range(1, law.terms + 1)
+            ),
+            gamma=parameters(
+                f"{Name} enthalpy parameter [-]",
+                f"Factor gamma of the Redlich-Kister enthalpy of {phase}",
+            ),
+            omega=parameters(
+                f"{Name} entropy parameter [-]",
+                f"Entropy parameter omega of the lattice of {phase}; 1 for the "
+                "ideal lattice",
+            ),
         )
     raise not_built(f"{law} of phase {phase.name!r}")
 
@@ -142,17 +164,33 @@ class Interface:
         """Moles of a species made per unit area and time [mol.m-2.s-1]."""
         return self.reaction.coefficient(constituent) * self.rate
 
+    def current_out_of(self, phase: Phase):
+        """Current density that leaves a phase through the interface [A.m-2]:
+        the charge that the reaction takes from it."""
+        return -self.reaction.charge_into(phase) / self.charge * self.current_density
 
-def interface(
+
+@dataclass(frozen=True)
+class Equilibrium:
+    """Where a reaction that moves charge between two phases is at rest:
+    ``potential`` is U [V], the potential of ``source`` against ``sink`` at
+    which it is, with ``charge`` the charge q > 0 that it puts into ``sink``
+    each time it runs forwards."""
+
+    source: Phase
+    sink: Phase
+    charge: Any
+    potential: Any
+
+
+def equilibrium(
     resolved: ResolvedReaction,
     log_activities: dict[Constituent, Any],
-    potentials: dict[Phase, Any],
     T,
     parameters: Parameters,
-) -> Interface:
-    """The potentials and the current density of a reaction, from the
-    logarithms of the activities of its species and the potentials of its
-    phases."""
+) -> Equilibrium:
+    """The equilibrium of a reaction, from the logarithms of the activities
+    of its species."""
     reaction, laws = resolved.reaction, resolved.laws
     if not isinstance(laws.volume, VolumeConserving):
         raise not_built(f"{laws.volume} of reaction {reaction.name!r}")
@@ -165,18 +203,33 @@ def interface(
     forwards = reaction.charge_into(second) > 0
     source, sink = (first, second) if forwards else (second, first)
     charge = reaction.charge_into(sink)
-
-    Name = title(reaction.name)
-    written = f"of {reaction.equation}, as written"
     delta_g = parameters(
-        f"{Name} dimensionless reaction Gibbs energy [-]",
-        f"Gibbs energy {written}, in units of R T; it changes sign if the "
-        "equation is turned round",
+        f"{title(reaction.name)} dimensionless reaction Gibbs energy [-]",
+        f"Gibbs energy of {reaction.equation}, as written, in units of R T; it "
+        "changes sign if the equation is turned round",
     )
     mixing = sum(nu * log_activities[c] for c, nu in reaction.stoichiometry.items())
     U = R * T / (charge * F) * (delta_g + mixing)
+    return Equilibrium(source, sink, charge, U)
+
+
+def interface(
+    resolved: ResolvedReaction,
+    log_activities: dict[Constituent, Any],
+    potentials: dict[Phase, Any],
+    T,
+    parameters: Parameters,
+) -> Interface:
+    """The potentials and the current density of a reaction, from the
+    logarithms of the activities of its species and the potentials of its
+    phases."""
+    reaction, laws = resolved.reaction, resolved.laws
+    rest = equilibrium(resolved, log_activities, T, parameters)
+    source, sink, charge, U = rest.source, rest.sink, rest.charge, rest.potential
     eta = potentials[source] - potentials[sink] - U
 
+    Name = title(reaction.name)
+    written = f"of {reaction.equation}, as written"
     if not isinstance(laws.kinetics, ButlerVolmer):
         raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
     j0 = parameters(

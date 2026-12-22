@@ -29,7 +29,7 @@ from .definition import (
     VolumeConserving,
 )
 from .entry_point import EntryPoints
-from .representation import SingleParticle
+from .representation import Bruggeman, PorousStack, SingleParticle
 
 __version__ = version("pybamm-net")
 
@@ -39,6 +39,7 @@ models = EntryPoints("models")
 parameter_sets = EntryPoints("parameter_sets")
 
 __all__ = [
+    "Bruggeman",
     "ButlerVolmer",
     "Conduction",
     "Constitutive",
@@ -55,6 +56,7 @@ __all__ = [
     "OneWay",
     "Phase",
     "PhaseLaws",
+    "PorousStack",
     "Reaction",
     "ReactionLaws",
     "RedlichKister",
