@@ -1,6 +1,13 @@
 """Layer 3: thermodynamics, transport closures and effective properties."""
 
 from .effective import bruggeman, tensor, tortuosity_factor
+from .measured import (
+    charge_mobility,
+    lattice_diffusion_is_dissipative,
+    reference_diffusivity,
+    two_carrier_diffusivity,
+    two_carrier_is_dissipative,
+)
 from .thermodynamics import (
     LatticeGas,
     MixingFunction,
@@ -37,13 +44,18 @@ __all__ = [
     "available_mixing_functions",
     "bound_events",
     "bruggeman",
+    "charge_mobility",
     "closure_event",
     "from_ocp",
+    "lattice_diffusion_is_dissipative",
     "mixing_function",
     "occupancy",
     "ohmic_current",
+    "reference_diffusivity",
     "register",
     "tensor",
     "tortuosity_factor",
     "transference_number_without_coupling",
+    "two_carrier_diffusivity",
+    "two_carrier_is_dissipative",
 ]

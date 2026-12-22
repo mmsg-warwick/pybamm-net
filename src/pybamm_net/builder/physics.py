@@ -4,12 +4,15 @@ and reaction layers, with their parameters named."""
 from dataclasses import dataclass
 from typing import Any
 
+import pybamm
+
 from .. import constitutive
 from ..constitutive.thermodynamics import F, R
 from ..definition import (
     ButlerVolmer,
     Constituent,
     LatticeGas,
+    OpenCircuitPotential,
     Phase,
     Reaction,
     RedlichKister,
@@ -27,10 +30,26 @@ def not_built(what: str) -> NotImplementedError:
 
 
 def mixing_function(
-    resolved: ResolvedPhase, parameters: Parameters
+    resolved: ResolvedPhase, parameters: Parameters, T
 ) -> constitutive.MixingFunction:
-    """The mixing function of a phase, with its parameters."""
+    """The mixing function of a phase at the temperature T, with its
+    parameters."""
     law, phase = resolved.laws.mixing, resolved.phase
+    if isinstance(law, OpenCircuitPotential):
+        Name = title(phase.name)
+        name, argument = f"{Name} open-circuit potential [V]", f"{Name} occupancy"
+        parameters.record(
+            name,
+            f"Potential of {phase} against a fixed reference, as a function of the "
+            f"occupancy of {law.guest}; it gives the free energy of mixing, and its "
+            "value at an occupancy of 1/2 belongs in the Gibbs energies of the "
+            f"reactions. A function of: {argument} of {law.guest}",
+        )
+
+        def potential(y):
+            return pybamm.FunctionParameter(name, {f"{argument} of {law.guest}": y})
+
+        return constitutive.from_ocp(potential, T)
     if isinstance(law, LatticeGas):
         return constitutive.LatticeGas(
             beta=parameters(
@@ -77,6 +96,30 @@ def site_concentration(phase: Phase, parameters: Parameters):
         f"Maximum concentration in {phase} [mol.m-3]",
         f"Concentration of sites in {phase}: its occupancies are concentrations "
         "divided by this",
+    )
+
+
+def lattice_diffusion(
+    resolved: ResolvedPhase,
+    mixing: constitutive.MixingFunction,
+    y,
+    T,
+    parameters: Parameters,
+) -> constitutive.LatticeDiffusion:
+    """Diffusion of the guest of a lattice at the occupancy y: the flux is the
+    mobility of a lattice gas times the gradient of the chemical potential."""
+    phase = resolved.phase
+    (guest,) = resolved.unknowns.compositions
+    Name = title(phase.name)
+    return constitutive.LatticeDiffusion(
+        mixing,
+        site_concentration(phase, parameters),
+        parameters.function(
+            f"{Name} reference diffusivity [m2.s-1]",
+            f"Diffusivity D0 of {guest} in {phase}: the chemical diffusivity is "
+            "D0 y (1 - y) times the thermodynamic factor",
+            {f"{Name} occupancy of {guest}": y, "Temperature [K]": T},
+        ),
     )
 
 
@@ -217,12 +260,15 @@ def interface(
     resolved: ResolvedReaction,
     log_activities: dict[Constituent, Any],
     potentials: dict[Phase, Any],
+    concentrations: dict[Phase, tuple[Any, Any]],
     T,
     parameters: Parameters,
 ) -> Interface:
     """The potentials and the current density of a reaction, from the
     logarithms of the activities of its species and the potentials of its
-    phases."""
+    phases. ``concentrations`` has, for each phase, the species whose
+    occupancy is its composition and its concentration at the interface
+    [mol.m-3], which the exchange-current density may depend on."""
     reaction, laws = resolved.reaction, resolved.laws
     rest = equilibrium(resolved, log_activities, T, parameters)
     source, sink, charge, U = rest.source, rest.sink, rest.charge, rest.potential
@@ -232,9 +278,16 @@ def interface(
     written = f"of {reaction.equation}, as written"
     if not isinstance(laws.kinetics, ButlerVolmer):
         raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
-    j0 = parameters(
+    j0 = parameters.function(
         f"{Name} exchange-current density [A.m-2]",
         f"Exchange-current density {written}; it does not depend on the direction",
+        {
+            f"Concentration of {concentrations[phase][0]} in {phase} [mol.m-3]": (
+                concentrations[phase][1]
+            )
+            for phase in reaction.phases
+        }
+        | {"Temperature [K]": T},
     )
     alpha = parameters(
         f"{Name} charge-transfer coefficient [-]",

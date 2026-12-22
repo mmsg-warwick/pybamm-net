@@ -166,6 +166,41 @@ class LatticeGas(Mixing):
 
 
 @dataclass(frozen=True)
+class OpenCircuitPotential(Mixing):
+    """A guest on the sites of a host, with the free energy of mixing that its
+    open-circuit potential gives. The potential U of the phase against a fixed
+    reference, as a function of the fraction y of the sites that are filled,
+    is a measurement of the chemical potential of the guest:
+
+        f(y) = -F (U(y) - U(1/2)) / (R T).
+
+    It is a free energy of mixing given as a curve, where the other laws give
+    a formula, and it is used like them: in the driving forces of the
+    reactions and in the thermodynamic factor of the transport. The curve must
+    fall with y, which is the stability of the phase.
+
+    Parameters
+    ----------
+    guest
+        The species on the sites.
+    host
+        The species whose sites they are.
+    """
+
+    guest: Species
+    host: Species
+    requires: ClassVar[tuple[type[Law], ...]] = (Incompressible,)
+
+    @property
+    def compositions(self):
+        return (self.guest,)
+
+    @property
+    def filler(self):
+        return self.host
+
+
+@dataclass(frozen=True)
 class RedlichKister(Mixing):
     """A guest on the sites of a host, with a Redlich-Kister expansion of the
     excess free energy in ``terms`` terms."""

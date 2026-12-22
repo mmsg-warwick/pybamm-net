@@ -11,6 +11,7 @@ from .parameters import Parameters, title
 from .physics import (
     initial_occupancy,
     interface,
+    lattice_diffusion,
     log_activity,
     mixing_function,
     not_built,
@@ -61,21 +62,13 @@ def build_single_particle(built) -> None:
     moved_by = [law for law in laws.laws.transport if species in law.species]
     if not isinstance(moved_by[0], LatticeDiffusion):
         raise not_built(f"{moved_by[0]} of phase {particle.name!r} in a sphere")
-    mixing = mixing_function(laws, parameters)
+    mixing = mixing_function(laws, parameters, T)
     c_max = site_concentration(particle, parameters)
     Particle = title(particle.name)
     domain = Domain.particle(representation.sphere.name, "r")
     y = constitutive.occupancy(f"{Particle} occupancy of {species}", mixing, domain)
     y_surface = pybamm.surf(y)
-    diffusion = constitutive.LatticeDiffusion(
-        mixing,
-        c_max,
-        parameters(
-            f"{Particle} reference diffusivity [m2.s-1]",
-            f"Diffusivity D0 of {species} in {particle}: the chemical diffusivity "
-            "is D0 y (1 - y) times the thermodynamic factor",
-        ),
-    )
+    diffusion = lattice_diffusion(laws, mixing, y, T, parameters)
     voltage = parameters.of_time(
         "Voltage function [V]",
         f"Electric potential of {particle} against {reservoir}, a number or a "
@@ -84,11 +77,19 @@ def build_single_particle(built) -> None:
 
     # The reservoir: its composition and its potential are given
     reservoir_laws = model.laws(reservoir)
-    reservoir_mixing = mixing_function(reservoir_laws, parameters)
+    reservoir_mixing = mixing_function(reservoir_laws, parameters, T)
     y_reservoir = initial_occupancy(reservoir_laws, parameters)
 
     potentials = {particle: voltage, reservoir: pybamm.Scalar(0)}
     occupancies = {particle: y_surface, reservoir: y_reservoir}
+    (reservoir_species,) = reservoir_laws.unknowns.compositions
+    concentrations = {
+        particle: (species, c_max * y_surface),
+        reservoir: (
+            reservoir_species,
+            site_concentration(reservoir, parameters) * y_reservoir,
+        ),
+    }
     mixings = {particle: (laws, mixing), reservoir: (reservoir_laws, reservoir_mixing)}
 
     # The reactions on the surface
@@ -117,7 +118,7 @@ def build_single_particle(built) -> None:
             for constituent in reaction.stoichiometry
         }
         at_surface = interface(
-            model.laws(reaction), activities, potentials, T, parameters
+            model.laws(reaction), activities, potentials, concentrations, T, parameters
         )
         outward_flux = outward_flux - at_surface.production(particle[species])
         Name = title(reaction.name)

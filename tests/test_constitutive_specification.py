@@ -84,6 +84,20 @@ def test_laws_name_their_species():
     assert net.Incompressible().species == ()
 
 
+def test_open_circuit_potential_is_a_law_of_mixing():
+    law = net.OpenCircuitPotential(LI, LATTICE)
+    assert law.slot == "mixing"
+    assert law.compositions == (LI,)
+    assert law.filler == LATTICE
+    laws = net.Constitutive(
+        {GRAPHITE: net.PhaseLaws(mixing=law, transport=GRAPHITE_TRANSPORT)},
+        defaults=DEFAULTS,
+    )
+    resolved = laws.of_phase(GRAPHITE)
+    assert resolved.unknowns.compositions == (LI,)
+    assert "mixing: OpenCircuitPotential(guest=Li, host=lattice)" in str(resolved)
+
+
 def test_laws_fill_slots():
     slots = {
         net.LatticeGas(LI, LATTICE): "mixing",

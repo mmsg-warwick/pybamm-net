@@ -5,8 +5,11 @@ import pybamm
 import pytest
 
 import pybamm_net as net
+from pybamm_net import constitutive as laws_of
 from pybamm_net.assembly import FullCell
+from pybamm_net.constitutive.measured import evaluate
 from pybamm_net.parameters.lgm50_net import get_parameter_values
+from pybamm_net.reactions import gibbs_energy_from_ocp
 
 T_END = 600  # [s]
 STEPS = [
@@ -366,6 +369,175 @@ def test_experiment_is_that_of_the_cell_assembled_by_hand(experiment):
         assert step["Discharge capacity [A.h]"].entries[-1] == pytest.approx(
             old["Discharge capacity [A.h]"].entries[-1], abs=1e-8
         )
+
+
+# Properties from measurements ---------------------------------------------------
+#
+# The laws are those of the theory, with coefficients that depend on the
+# composition. A parameter set that tabulates measured properties is converted
+# to them, and the conversion says whether it satisfies the second law.
+
+OCCUPANCIES = np.linspace(0.005, 0.995, 199)
+CONCENTRATIONS = np.linspace(10.0, 4000.0, 100)  # [mol.m-3]
+
+
+def measured_cell():
+    """The cell with the free energies of mixing of the active materials read
+    off their open-circuit potentials."""
+    measured = net.PhaseLaws(
+        mixing=net.OpenCircuitPotential(Li, lattice),
+        transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+    )
+    return cell(constitutive=constitutive(laws={graphite: measured, nmc: measured}))
+
+
+def converted(old):
+    """A parameter set of measured properties, under PyBaMM's names, as the
+    coefficients of the laws of the cell above; and whether each phase
+    satisfies the second law with them."""
+    new = dict(old)
+    T = old["Reference temperature [K]"]
+    c_tot = old["Maximum electrolyte concentration [mol.m-3]"]
+    liquid = laws_of.SolvationMixture(old["Electrolyte solvation number [-]"])
+    f_e_ref = liquid.f(
+        old["Reference electrolyte concentration for OCP [mol.m-3]"] / c_tot
+    )
+    dissipative = {}
+    for side, phase in (("negative", "graphite"), ("positive", "NMC")):
+        Side, Phase = side.capitalize(), net.builder.title(phase)
+        reaction = f"{Side} intercalation"
+        U = old[f"{Side} electrode OCP [V]"]
+        mixing = laws_of.from_ocp(U, T)
+        c_max = old[f"Maximum concentration in {side} electrode [mol.m-3]"]
+        D0 = laws_of.reference_diffusivity(
+            old[f"{Side} particle diffusivity [m2.s-1]"], mixing
+        )
+        j0 = old[f"{Side} electrode exchange-current density [A.m-2]"]
+        # what is left of the open-circuit potential once the mixing function
+        # is taken from it belongs to the reaction, which is written here
+        # away from the particle
+        delta_g = -gibbs_energy_from_ocp(float(evaluate(U, 0.5)[0]), f_e_ref, T)
+        new |= {
+            f"{Phase} open-circuit potential [V]": U,
+            f"{Phase} reference diffusivity [m2.s-1]": D0,
+            f"Maximum concentration in {phase} [mol.m-3]": c_max,
+            f"Initial concentration in {phase} [mol.m-3]": old[
+                f"Initial concentration in {side} electrode [mol.m-3]"
+            ],
+            f"{Phase} conductivity [S.m-1]": old[
+                f"{Side} electrode conductivity [S.m-1]"
+            ],
+            f"{Side} electrode Bruggeman coefficient ({phase})": old[
+                f"{Side} electrode Bruggeman coefficient (electrode)"
+            ],
+            f"{reaction} exchange-current density [A.m-2]": (
+                lambda c_s, c_e, T, j0=j0, c_max=c_max: j0(c_e, c_s, c_max, T)
+            ),
+            f"{reaction} dimensionless reaction Gibbs energy [-]": delta_g,
+            f"{reaction} charge-transfer coefficient [-]": 0.5,
+        }
+        dissipative[phase] = laws_of.lattice_diffusion_is_dissipative(
+            D0, mixing, OCCUPANCIES, T
+        )
+    t_plus = old["Cation transference number"]
+    lambda_ = laws_of.charge_mobility(old["Electrolyte conductivity [S.m-1]"])
+    D = laws_of.two_carrier_diffusivity(
+        old["Electrolyte diffusivity [m2.s-1]"], liquid, c_tot
+    )
+    new |= {
+        "Maximum concentration in electrolyte [mol.m-3]": c_tot,
+        "Charge mobility in electrolyte [m2.V-1.s-1]": lambda_,
+        "Electrolyte reference diffusivity [m2.s-1]": D,
+        "Transference number of Li+ in electrolyte": t_plus,
+    }
+    dissipative["electrolyte"] = laws_of.two_carrier_is_dissipative(
+        D, lambda_, t_plus, CONCENTRATIONS, T
+    )
+    return pybamm.ParameterValues(new), dissipative
+
+
+@pytest.fixture(scope="module")
+def chen2020():
+    return dict(net.parameter_sets["Chen2020_NET"]())
+
+
+def test_measured_properties_of_chen2020_satisfy_the_second_law(chen2020):
+    _, dissipative = converted(chen2020)
+    assert dissipative == {"graphite": True, "NMC": True, "electrolyte": True}
+
+
+def test_measured_cell_is_that_assembled_by_hand(chen2020):
+    """The cell of Chen et al. (2020) with its measured properties, against
+    ``FullCell(properties="measured")``, which takes the measured curves as
+    they are."""
+    values, _ = converted(chen2020)
+    solution = solve(measured_cell(), values, t_end=1800)
+    by_hand = solve(
+        FullCell(properties="measured", kinetics="explicit"),
+        pybamm.ParameterValues(chen2020),
+        t_end=1800,
+    )
+    np.testing.assert_allclose(
+        solution["Voltage [V]"].entries, by_hand["Voltage [V]"].entries, atol=1e-7
+    )
+    for name, old in (
+        ("Graphite occupancy of Li", "Negative particle stoichiometry"),
+        ("NMC occupancy of Li", "Positive particle stoichiometry"),
+        (
+            "Electrolyte concentration of Li+ [mol.m-3]",
+            "Electrolyte concentration [mol.m-3]",
+        ),
+        (
+            "Electrolyte electrostatic potential [V]",
+            "Electrolyte electrostatic potential [V]",
+        ),
+    ):
+        expected = by_hand[old].entries
+        np.testing.assert_allclose(
+            solution[name].entries,
+            expected,
+            rtol=1e-6,
+            atol=1e-6 * np.abs(expected).max(),
+        )
+
+
+def test_parameters_of_the_measured_cell_say_what_they_are_functions_of():
+    described = measured_cell().parameter_descriptions
+    potential = described["Graphite open-circuit potential [V]"]
+    assert "A function of: Graphite occupancy of Li" in potential
+    assert "belongs in the Gibbs energies of the reactions" in potential
+    assert described["NMC reference diffusivity [m2.s-1]"].endswith(
+        "A number, or a function of: NMC occupancy of Li, Temperature [K]"
+    )
+    assert described["Charge mobility in electrolyte [m2.V-1.s-1]"].endswith(
+        "A number, or a function of: Electrolyte concentration of Li+ [mol.m-3], "
+        "Temperature [K]"
+    )
+    # in the order of the phases in the equation of the reaction
+    assert described[
+        "Positive intercalation exchange-current density [A.m-2]"
+    ].endswith(
+        "A number, or a function of: Concentration of Li in NMC [mol.m-3], "
+        "Concentration of Li+ in electrolyte [mol.m-3], Temperature [K]"
+    )
+
+
+def test_exchange_current_density_may_depend_on_the_composition(discharge):
+    """A function that returns the constant gives the same cell, and one that
+    depends on the composition another one."""
+    name = "Negative intercalation exchange-current density [A.m-2]"
+    constant = translated()[name]
+    same = solve(cell(), translated(**{name: lambda c_s, c_e, T: constant + 0 * c_s}))
+    np.testing.assert_allclose(
+        same["Voltage [V]"].entries, discharge["Voltage [V]"].entries, atol=1e-10
+    )
+    c_e = translated()["Initial concentration in electrolyte [mol.m-3]"]
+    other = solve(
+        cell(),
+        translated(**{name: lambda c_s, c_e_, T: constant * (c_e_ / c_e) ** 0.5}),
+    )
+    difference = other["Voltage [V]"].entries - discharge["Voltage [V]"].entries
+    assert 1e-5 < np.abs(difference).max() < 1e-2
 
 
 # Parameters ----------------------------------------------------------------------

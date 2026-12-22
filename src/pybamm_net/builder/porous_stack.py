@@ -24,6 +24,7 @@ from .physics import (
     equilibrium,
     initial_occupancy,
     interface,
+    lattice_diffusion,
     log_activity,
     mixing_function,
     not_built,
@@ -147,22 +148,28 @@ def build_porous_stack(built) -> None:
             "of +1,"
         )
     Pore = title(pore.name)
-    mixing_e = mixing_function(pore_laws, parameters)
+    mixing_e = mixing_function(pore_laws, parameters, T)
     c_e = site_concentration(pore, parameters)
     y_e = constitutive.occupancy(f"{pore.name} occupancy of {ion}", mixing_e, cell)
     phi_e = cell.variable(f"{pore.name} electrostatic potential [V]")
+    of_composition = {
+        f"{Pore} concentration of {ion} [mol.m-3]": c_e * y_e,
+        "Temperature [K]": T,
+    }
     closure = constitutive.TwoCarrierTransport(
         mixing_e,
         c_e,
-        D=parameters(
+        D=parameters.function(
             f"{Pore} reference diffusivity [m2.s-1]",
             f"Chemical diffusivity D of {transport.first} and {transport.second} "
             f"in {pore}, without the thermodynamic factor",
+            of_composition,
         ),
-        lambda_=parameters(
+        lambda_=parameters.function(
             f"Charge mobility in {pore} [m2.V-1.s-1]",
             f"Charge mobility lambda of {pore}: its conductivity is F lambda "
             f"times the concentration of {transport.first}",
+            of_composition,
         ),
         t_plus=parameters(
             f"Transference number of {transport.first} in {pore}",
@@ -203,7 +210,7 @@ def build_porous_stack(built) -> None:
                 f"{phase.name!r} (give {carrier} in uniform_in_particle for one "
                 "that only varies along the stack)"
             )
-        mixing = mixing_function(laws, parameters)
+        mixing = mixing_function(laws, parameters, T)
         particle = Domain.particle(region.name, coordinate("r", region.name), layer)
         Layer = title(name)
         volume_fraction = parameters(
@@ -254,8 +261,17 @@ def build_porous_stack(built) -> None:
             for constituent in reaction.stoichiometry
         }
         potentials = {phase: solid.phi, pore: phi_e_layers[name]}
+        concentrations = {
+            phase: (solid.guest, solid.site_concentration * solid.y_surface),
+            pore: (ion, c_e * y_e_layers[name]),
+        }
         at_surface = interface(
-            definition.laws(reaction), activities, potentials, T, parameters
+            definition.laws(reaction),
+            activities,
+            potentials,
+            concentrations,
+            T,
+            parameters,
         )
         out_of_particle[phase] -= at_surface.production(phase[solid.guest])
         out_of_solid[phase] += at_surface.current_out_of(phase)
@@ -295,15 +311,7 @@ def build_porous_stack(built) -> None:
     # The balances ---------------------------------------------------------------------
     for phase, solid in solids.items():
         Layer = title(solid.layer.name)
-        diffusion = constitutive.LatticeDiffusion(
-            solid.mixing,
-            solid.site_concentration,
-            parameters(
-                f"{title(phase.name)} reference diffusivity [m2.s-1]",
-                f"Diffusivity D0 of {solid.guest} in {phase}: the chemical "
-                "diffusivity is D0 y (1 - y) times the thermodynamic factor",
-            ),
-        )
+        diffusion = lattice_diffusion(solid.laws, solid.mixing, solid.y, T, parameters)
         reduced = _reduced(
             solid.laws, solid.guest, scale=Scale.MICRO, charge_scale=Scale.MACRO
         )

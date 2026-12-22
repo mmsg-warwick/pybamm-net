@@ -386,6 +386,35 @@ def test_a_third_phase_has_no_place():
         )
 
 
+def test_open_circuit_potential_is_a_free_energy_of_mixing(solution):
+    """With the open-circuit potential of the lattice gas, the law that reads
+    the free energy of mixing off a curve gives the particle of the lattice
+    gas; and a coefficient may be a function of the composition."""
+    lattice_gas = constitutive.LatticeGas(beta=BETA)
+    measured = net.PhaseLaws(
+        mixing=net.OpenCircuitPotential(LI, LATTICE),
+        transport=GRAPHITE_LAWS.transport,
+    )
+    model = particle(laws={GRAPHITE: measured})
+    assert "Graphite lattice-gas interaction parameter [-]" not in (
+        model.parameter_descriptions
+    )
+    values = {
+        "Graphite open-circuit potential [V]": lambda y: (
+            0.1 - R * T / F * lattice_gas.f(y)
+        ),
+        "Graphite reference diffusivity [m2.s-1]": lambda y, T: D_0 + 0 * y,
+        "Intercalation exchange-current density [A.m-2]": (
+            lambda c_s, c_e, T: J_0 * c_e / C_E + 0 * c_s
+        ),
+    }
+    read_off = solve(model, values)
+    for name in ("Graphite occupancy of Li", "Intercalation current density [A.m-2]"):
+        np.testing.assert_allclose(
+            read_off[name].entries, solution[name].entries, rtol=1e-8, atol=1e-10
+        )
+
+
 def test_what_is_not_implemented_says_so():
     with pytest.raises(NotImplementedError, match="solve_for is reserved"):
         particle(solve_for={ELECTROLYTE: SOLVENT})

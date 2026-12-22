@@ -27,7 +27,8 @@ class Parameters:
     def __init__(self):
         self.descriptions: dict[str, str] = {}
 
-    def _record(self, name: str, description: str) -> None:
+    def record(self, name: str, description: str) -> None:
+        """Keep what the parameter called ``name`` is."""
         known = self.descriptions.setdefault(name, description)
         if known != description:
             msg = (
@@ -38,10 +39,19 @@ class Parameters:
 
     def __call__(self, name: str, description: str) -> pybamm.Parameter:
         """The parameter called ``name``."""
-        self._record(name, description)
+        self.record(name, description)
         return pybamm.Parameter(name)
 
     def of_time(self, name: str, description: str) -> pybamm.FunctionParameter:
         """A parameter that may be a number or a function of time [s]."""
-        self._record(name, description)
+        self.record(name, description)
         return pybamm.FunctionParameter(name, {"Time [s]": pybamm.t})
+
+    def function(
+        self, name: str, description: str, inputs: dict
+    ) -> pybamm.FunctionParameter:
+        """A parameter that may be a number or a function of ``inputs``, which
+        are the names and the values of its arguments, in order."""
+        arguments = ", ".join(inputs)
+        self.record(name, f"{description}. A number, or a function of: {arguments}")
+        return pybamm.FunctionParameter(name, inputs)
