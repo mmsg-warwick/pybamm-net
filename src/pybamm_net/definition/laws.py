@@ -123,7 +123,13 @@ class Mixing(Law):
 
     It names the species whose occupancies it is a function of, which are the
     compositions left to solve for, and the species that fills the rest of an
-    incompressible phase."""
+    incompressible phase.
+
+    It also says which species carry the volume of the phase: the volume of
+    the phase is the sum of what those take up, each with its molar volume,
+    and the others take up none. A lattice carries the volume and what sits
+    on its sites does not, so a layer grows when its lattice is made and not
+    when its sites are filled; in a mixture every species carries volume."""
 
     slot: ClassVar[str] = "mixing"
 
@@ -136,6 +142,11 @@ class Mixing(Law):
     def filler(self) -> Species:
         """The species that fills what the others leave, and so the one whose
         composition incompressibility fixes."""
+        raise NotImplementedError
+
+    @property
+    def carries_volume(self) -> tuple[Species, ...]:
+        """The species whose amounts make up the volume of the phase."""
         raise NotImplementedError
 
 
@@ -163,6 +174,10 @@ class LatticeGas(Mixing):
     @property
     def filler(self):
         return self.host
+
+    @property
+    def carries_volume(self):
+        return (self.host,)
 
 
 @dataclass(frozen=True)
@@ -199,6 +214,10 @@ class OpenCircuitPotential(Mixing):
     def filler(self):
         return self.host
 
+    @property
+    def carries_volume(self):
+        return (self.host,)
+
 
 @dataclass(frozen=True)
 class RedlichKister(Mixing):
@@ -226,6 +245,10 @@ class RedlichKister(Mixing):
     @property
     def filler(self):
         return self.host
+
+    @property
+    def carries_volume(self):
+        return (self.host,)
 
 
 @dataclass(frozen=True)
@@ -266,6 +289,10 @@ class SolvationMixture(Mixing):
     @property
     def filler(self):
         return self.solvent
+
+    @property
+    def carries_volume(self):
+        return (self.solvent, self.cation, self.anion)
 
 
 # Transport -----------------------------------------------------------------------

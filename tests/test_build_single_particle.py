@@ -415,12 +415,33 @@ def test_open_circuit_potential_is_a_free_energy_of_mixing(solution):
         )
 
 
+def test_a_reaction_may_run_one_way(solution):
+    """Here the potential drives the reaction forwards. Let run forwards
+    alone, it starts as the one that runs both ways; let run backwards alone,
+    it does not run."""
+
+    def one_way(direction):
+        kinetics = net.OneWay(net.ButlerVolmer(), direction)
+        return solve(particle(laws={ANODIC: net.ReactionLaws(kinetics=kinetics)}))
+
+    current = "Intercalation current density [A.m-2]"
+    both_ways = solution[current].entries
+    forwards = one_way("forward")[current].entries
+    assert forwards[0] == pytest.approx(both_ways[0], rel=1e-9)
+    assert np.all(forwards > 0)
+    backwards = one_way("backward")
+    assert np.abs(backwards[current].entries).max() < 1e-12 * both_ways[0]
+    np.testing.assert_allclose(
+        backwards["Graphite mean occupancy of Li"].entries, Y_0, rtol=1e-9
+    )
+
+
 def test_what_is_not_implemented_says_so():
     with pytest.raises(NotImplementedError, match="solve_for is reserved"):
         particle(solve_for={ELECTROLYTE: SOLVENT})
-    one_way = net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "forward"))
-    with pytest.raises(NotImplementedError, match=r"OneWay.*cannot be built yet"):
-        particle(laws={ANODIC: one_way})
+    at_rest = net.ReactionLaws(kinetics=net.Equilibrium())
+    with pytest.raises(NotImplementedError, match=r"Equilibrium.*cannot be built yet"):
+        particle(laws={ANODIC: at_rest})
     redlich_kister = net.PhaseLaws(
         mixing=net.RedlichKister(LI, LATTICE), transport=GRAPHITE_LAWS.transport
     )
@@ -458,7 +479,9 @@ def test_a_model_prints_its_definition_and_its_representation(built):
     )
     assert printed.endswith(
         "Representation\n\n"
-        "SingleParticle: negative particle is a sphere, in a reservoir of pores"
+        "SingleParticle: negative particle is a sphere, in a reservoir of pores\n\n"
+        "Where the reactions take place\n\n"
+        "intercalation: on the surface of negative particle"
     )
 
 

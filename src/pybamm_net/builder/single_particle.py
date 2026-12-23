@@ -104,6 +104,7 @@ def build_single_particle(built) -> None:
                 f"Reaction {reaction.name!r}, which is not between "
                 f"{particle.name!r} and {reservoir.name!r},"
             )
+        built.placements[reaction] = f"on the surface of {representation.sphere}"
         for constituent, nu in reaction.stoichiometry.items():
             fixed = constituent.species not in (species, *balanced_by_circuit)
             if constituent.phase == particle and fixed and nu != 0:

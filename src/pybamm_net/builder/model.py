@@ -69,6 +69,10 @@ class Model(pybamm.lithium_ion.BaseModel):
         reactions and laws, without the representation and without PyBaMM.
     representation
         The representation of its geometry.
+    placements
+        Where each reaction takes place, in words. It is deduced from the
+        phases of the reaction and from which regions the representation puts
+        in contact, and a reaction between phases that do not meet is refused.
     parameter_descriptions
         What each of its parameters is, under its name. A parameter of a
         reaction says which equation it is for: its value depends on the
@@ -122,6 +126,7 @@ class Model(pybamm.lithium_ion.BaseModel):
         self.definition = definition
         self.representation = representation
         self.parameter_descriptions: dict[str, str] = {}
+        self.placements: dict[Reaction, str] = {}
         self._geometry: dict = {}
         self._var_pts: dict = {}
         BUILDERS[type(representation)](self)
@@ -150,7 +155,14 @@ class Model(pybamm.lithium_ion.BaseModel):
         return self.definition.unknowns
 
     def __str__(self) -> str:
-        return f"{self.definition}\n\nRepresentation\n\n{self.representation}"
+        text = f"{self.definition}\n\nRepresentation\n\n{self.representation}"
+        if self.placements:
+            placed = "\n".join(
+                f"{reaction.name}: {where}"
+                for reaction, where in self.placements.items()
+            )
+            text += f"\n\nWhere the reactions take place\n\n{placed}"
+        return text
 
     # The parameters ---------------------------------------------------------------
 

@@ -24,7 +24,9 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   pybamm_net.definition (regions, species, phases, reactions, laws by slot)
   and pybamm_net.representation, and must not import PyBaMM. net.Model takes
   it and is a PyBaMM model, built when it is made (pybamm_net.builder). The
-  old API stays alongside until step 14f.
+  new API builds the cell without an SEI and with a growing one, and
+  reproduces the three figures (steps 14a to 14e). The old API stays
+  alongside until step 14f.
 
 ## Read first
 - docs/PROJECT_BRIEF.md is the spec: goals, design principles, layers,

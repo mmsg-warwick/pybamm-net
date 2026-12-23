@@ -12,6 +12,7 @@ from ..definition import (
     ButlerVolmer,
     Constituent,
     LatticeGas,
+    OneWay,
     OpenCircuitPotential,
     Phase,
     Reaction,
@@ -19,9 +20,11 @@ from ..definition import (
     ResolvedPhase,
     ResolvedReaction,
     SolvationMixture,
+    Species,
+    TwoCarrierTransport,
     VolumeConserving,
 )
-from ..reactions import butler_volmer
+from ..reactions import butler_volmer, cathodic_gate
 from .parameters import Parameters, title
 
 
@@ -120,6 +123,57 @@ def lattice_diffusion(
             "D0 y (1 - y) times the thermodynamic factor",
             {f"{Name} occupancy of {guest}": y, "Temperature [K]": T},
         ),
+    )
+
+
+def two_carrier_transport(
+    resolved: ResolvedPhase,
+    law: TwoCarrierTransport,
+    mixing: constitutive.MixingFunction,
+    y,
+    T,
+    parameters: Parameters,
+) -> constitutive.TwoCarrierTransport:
+    """Coupled transport of the two carriers of a phase at the occupancy y of
+    the first: a diffusivity and a charge mobility, which may depend on the
+    composition, and a transference number, which is constant."""
+    phase = resolved.phase
+    Name = title(phase.name)
+    c_tot = site_concentration(phase, parameters)
+    of_composition = {
+        f"{Name} concentration of {law.first} [mol.m-3]": c_tot * y,
+        "Temperature [K]": T,
+    }
+    return constitutive.TwoCarrierTransport(
+        mixing,
+        c_tot,
+        D=parameters.function(
+            f"{Name} reference diffusivity [m2.s-1]",
+            f"Chemical diffusivity D of {law.first} and {law.second} "
+            f"in {phase}, without the thermodynamic factor",
+            of_composition,
+        ),
+        lambda_=parameters.function(
+            f"Charge mobility in {phase} [m2.V-1.s-1]",
+            f"Charge mobility lambda of {phase}: its conductivity is F lambda "
+            f"times the concentration of {law.first}",
+            of_composition,
+        ),
+        t_plus=parameters(
+            f"Transference number of {law.first} in {phase}",
+            f"Fraction of the current in {phase} that {law.first} carries, "
+            "without gradients of composition",
+        ),
+        T=T,
+    )
+
+
+def molar_volume(phase: Phase, species: Species, parameters: Parameters):
+    """The volume that a mole of a species takes up in a phase [m3.mol-1]."""
+    return parameters(
+        f"Molar volume of {species} in {phase} [m3.mol-1]",
+        f"Volume of {phase} per mole of {species}, which carries its volume: "
+        f"{phase} grows by this for each mole that a reaction makes",
     )
 
 
@@ -276,7 +330,10 @@ def interface(
 
     Name = title(reaction.name)
     written = f"of {reaction.equation}, as written"
-    if not isinstance(laws.kinetics, ButlerVolmer):
+    kinetics, direction = laws.kinetics, None
+    if isinstance(kinetics, OneWay):
+        kinetics, direction = kinetics.law, kinetics.direction
+    if not isinstance(kinetics, ButlerVolmer):
         raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
     j0 = parameters.function(
         f"{Name} exchange-current density [A.m-2]",
@@ -295,6 +352,12 @@ def interface(
         "the forward one has 1 - alpha, and the two swap if the equation is "
         "turned round",
     )
+    current_density = butler_volmer(j0, eta, T, alpha)
+    if direction is not None:
+        # a smooth switch on the sign of the driving force: the rate is still
+        # zero at equilibrium, and the reaction stops where it would reverse
+        against = eta if direction == "backward" else -eta
+        current_density = current_density * cathodic_gate(against, T)
     return Interface(
         reaction=reaction,
         source=source,
@@ -302,5 +365,5 @@ def interface(
         charge=charge,
         equilibrium_potential=U,
         overpotential=eta,
-        current_density=butler_volmer(j0, eta, T, alpha),
+        current_density=current_density,
     )
