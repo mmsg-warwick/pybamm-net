@@ -1,4 +1,4 @@
-"""Generic conservation laws, generated from phase declarations."""
+"""Generic conservation laws: the structure of a balance on a domain."""
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -6,7 +6,6 @@ from typing import Any
 import pybamm
 
 from ..geometry import Domain, Scale, Shell
-from .declarations import Phase, Species
 from .homogenisation import SIDES, Exchange, homogenise
 
 
@@ -47,8 +46,9 @@ class Balance:
     Parameters
     ----------
     phase, domain
-        What is conserved, and where: a domain or a shell. Their scales must
-        agree.
+        The name of the phase whose species is conserved, and where: a domain
+        or a shell. The scale of the domain is that of the flux, and says
+        whether the exchanges are sources or boundary conditions.
     occupancy
         The unknown y = c / c_ref.
     gradient_coefficient
@@ -85,7 +85,7 @@ class Balance:
         no charge, can be left out of ``drift`` and given here alone.
     """
 
-    phase: Phase
+    phase: str
     domain: Domain | Shell
     occupancy: pybamm.Symbol
     gradient_coefficient: Any
@@ -104,14 +104,8 @@ class Balance:
         object.__setattr__(self, "shell", shell)
         if shell is not None:
             object.__setattr__(self, "domain", shell.domain)
-        if self.phase.scale is not self.domain.scale:
-            msg = (
-                f"Phase {self.phase.name!r} is {self.phase.scale.value}scale but "
-                f"domain {self.domain.name!r} is {self.domain.scale.value}scale"
-            )
-            raise ValueError(msg)
         if self.volume_fraction_rate is not None and (
-            self.phase.scale is not Scale.MACRO
+            self.domain.scale is not Scale.MACRO
         ):
             msg = (
                 "volume_fraction_rate is for macroscale balances: a microscale "
@@ -123,7 +117,9 @@ class Balance:
             if unknown:
                 msg = f"{name} has keys {sorted(unknown)}; use {SIDES}"
                 raise ValueError(msg)
-        exchanged, through_interfaces = homogenise(self.phase, self.exchanges)
+        exchanged, through_interfaces = homogenise(
+            self.domain.scale, self.exchanges, self.phase
+        )
         twice = set(through_interfaces) & set(self.boundary_fluxes)
         if twice:
             msg = f"Flux through the {sorted(twice)} boundary is given twice"
@@ -172,7 +168,7 @@ class Balance:
     def _storage(self):
         """Coefficient w of the stored amount w y, per unit volume of what the
         balance is written for."""
-        if self.phase.scale is Scale.MACRO:
+        if self.domain.scale is Scale.MACRO:
             return self.volume_fraction * self.site_concentration
         return self.site_concentration
 
@@ -216,7 +212,7 @@ class Balance:
                 raise ValueError(msg)
             stored = self.shell.integral(self.site_concentration * y)
             return self.shell.specific_area * stored
-        if self.phase.scale is Scale.MICRO:
+        if self.domain.scale is Scale.MICRO:
             coordinate = self.domain.spatial_variable
             y = pybamm.Integral(y, coordinate) / pybamm.Integral(
                 pybamm.ones_like(y), coordinate
@@ -285,8 +281,8 @@ class ChargeBalance:
     Parameters
     ----------
     phase, domain
-        Whose charge is conserved, and where: a domain or a shell. The scale of
-        the current of the phase must be that of the domain. On a shell the
+        The name of the phase whose charge is conserved, and where: a domain
+        or a shell. The scale of the domain is that of the current. On a shell the
         balance is d/dxi (a i) = w source, with the physical current density i;
         the layer stores no charge, so the motion of its grid does not enter.
     potential
@@ -317,7 +313,7 @@ class ChargeBalance:
         extrapolated, and 0.2 mV with the resistivity.
     """
 
-    phase: Phase
+    phase: str
     domain: Domain | Shell
     potential: pybamm.Symbol
     conductivity: Any
@@ -334,20 +330,13 @@ class ChargeBalance:
         object.__setattr__(self, "shell", shell)
         if shell is not None:
             object.__setattr__(self, "domain", shell.domain)
-        if self.phase.charge_scale is not self.domain.scale:
-            msg = (
-                f"The current of phase {self.phase.name!r} is "
-                f"{self.phase.charge_scale.value}scale but domain "
-                f"{self.domain.name!r} is {self.domain.scale.value}scale"
-            )
-            raise ValueError(msg)
         for name in ("boundary_currents", "boundary_potentials", "boundary_drifts"):
             unknown = set(getattr(self, name)) - set(SIDES)
             if unknown:
                 msg = f"{name} has keys {sorted(unknown)}; use {SIDES}"
                 raise ValueError(msg)
         exchanged, through_interfaces = homogenise(
-            self.phase, self.exchanges, charge=True
+            self.domain.scale, self.exchanges, self.phase
         )
         outward = {**self.boundary_currents, **through_interfaces}
         twice = set(through_interfaces) & set(self.boundary_currents) | set(
@@ -393,83 +382,16 @@ class ChargeBalance:
         return conditions
 
 
-@dataclass(frozen=True)
-class Deposit:
-    """An immobile species that a layer is made of, such as the product of the
-    SEI. It has no balance: a reaction makes it on the outer face of the layer,
-    and that moves the face.
-
-    Parameters
-    ----------
-    phase, species
-        The phase of the layer and the species it is made of, which is not one
-        of those that share the occupancy of the phase.
-    molar_volume
-        Volume of the layer per mole of the species [m3.mol-1].
-    lithium_content
-        Moles of lithium bound in a mole of the species.
-    """
-
-    phase: Phase
-    species: Species
-    molar_volume: Any
-    lithium_content: Any = 1.0
-
-    def __post_init__(self):
-        if self.species not in self.phase.species:
-            msg = f"{self.species.name!r} is not a species of phase {self.phase.name!r}"
-            raise ValueError(msg)
-        if self.species in self.phase.reduced:
-            msg = (
-                f"{self.species.name!r} shares the occupancy of phase "
-                f"{self.phase.name!r}: it is not what the layer is made of"
-            )
-            raise ValueError(msg)
-
-    def thickness_rate(self, production):
-        """dL/dt [m.s-1] of a layer on whose outer face the species is made at
-        the rate ``production`` [mol.m-2.s-1], per unit area of that face."""
-        return self.molar_volume * production
-
-    def density(self, shell: Shell):
-        """Moles of lithium bound in the layers per unit volume of electrode
-        [mol.m-3]."""
-        return self.lithium_content * shell.volume_fraction / self.molar_volume
-
-    def amount(self, shell: Shell):
-        """Moles of lithium bound in the layers of an electrode, per unit
-        cross-section [mol.m-2]."""
-        macro = shell.domain.parent
-        if macro is None or macro.scale is not Scale.MACRO:
-            msg = (
-                f"Shell {shell.domain.name!r} has no macroscale domain to "
-                "integrate over; use density"
-            )
-            raise ValueError(msg)
-        return pybamm.Integral(self.density(shell), macro.spatial_variable)
-
-
 class Conservation:
     """The balances of a model, stored per phase and domain."""
 
     def __init__(self):
         self._balances: dict[tuple[str, str], Balance] = {}
         self._charge_balances: dict[tuple[str, str], ChargeBalance] = {}
-        self._deposits: dict[tuple[str, str], tuple[Deposit, Shell]] = {}
-
-    def add_deposit(self, deposit: Deposit, shell: Shell) -> Deposit:
-        """Store what the layers of ``shell`` are made of, so that the lithium
-        bound in them is counted by :meth:`total`."""
-        key = (deposit.phase.name, shell.domain.name)
-        if key in self._deposits:
-            msg = f"Phase {key[0]!r} already has a deposit in {key[1]!r}"
-            raise ValueError(msg)
-        self._deposits[key] = (deposit, shell)
-        return deposit
 
     def add(self, balance: Balance) -> Balance:
         """Store a balance; a phase has one balance per domain."""
-        key = (balance.phase.name, balance.domain.name)
+        key = (balance.phase, balance.domain.name)
         if key in self._balances:
             msg = f"Phase {key[0]!r} already has a balance in domain {key[1]!r}"
             raise ValueError(msg)
@@ -478,16 +400,16 @@ class Conservation:
 
     def add_charge(self, balance: ChargeBalance) -> ChargeBalance:
         """Store a charge balance; a phase has one per domain."""
-        key = (balance.phase.name, balance.domain.name)
+        key = (balance.phase, balance.domain.name)
         if key in self._charge_balances:
             msg = f"Phase {key[0]!r} already has a charge balance in {key[1]!r}"
             raise ValueError(msg)
         self._charge_balances[key] = balance
         return balance
 
-    def __getitem__(self, key: tuple[Phase, Domain]) -> Balance:
+    def __getitem__(self, key: tuple[str, Domain]) -> Balance:
         phase, domain = key
-        return self._balances[phase.name, domain.name]
+        return self._balances[phase, domain.name]
 
     def __iter__(self):
         return iter(self._balances.values())
@@ -513,17 +435,12 @@ class Conservation:
             conditions[balance.potential] = balance.boundary_conditions
         return conditions
 
-    def total(self, *phases: Phase) -> pybamm.Symbol:
-        """Moles of lithium in the given phases over all their domains, per
-        unit cross-section [mol.m-2]: the mobile species and what is bound in
-        their deposits. A conservation diagnostic."""
-        names = {phase.name for phase in phases}
-        amounts = [b.amount for b in self if b.phase.name in names]
-        amounts += [
-            deposit.amount(shell)
-            for deposit, shell in self._deposits.values()
-            if deposit.phase.name in names
-        ]
+    def total(self, *phases: str) -> pybamm.Symbol:
+        """Moles of the species that is conserved in the phases with the
+        given names, over all their domains, per unit cross-section
+        [mol.m-2]. A conservation diagnostic."""
+        names = set(phases)
+        amounts = [b.amount for b in self if b.phase in names]
         if not amounts:
             msg = f"No balance has been declared for {sorted(names)}"
             raise KeyError(msg)

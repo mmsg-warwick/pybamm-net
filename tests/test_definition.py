@@ -9,7 +9,6 @@ import pytest
 
 import pybamm_net as net
 from pybamm_net.definition import Constituent, Equation, Side
-from pybamm_net.reactions import sei2 as old
 
 # The phases of the paper, with every species declared.
 PARTICLES, PORES, LAYER = (
@@ -169,34 +168,42 @@ def test_reaction_stoichiometry():
 
 
 @pytest.mark.parametrize(
-    ("new", "before"),
+    ("reaction", "stoichiometry", "inner", "outer"),
     [
-        (INTERCALATION, old.INTERCALATION),
-        (SEI_INTERCALATION, old.SEI_INTERCALATION),
-        (ELECTRON_TRANSFER, old.ELECTRON_TRANSFER),
-        (ION_TRANSFER, old.ION_TRANSFER),
-        (FORMATION, old.FORMATION),
+        (
+            INTERCALATION,
+            {GRAPHITE[LI]: -1, ELECTROLYTE[LI_ION]: 1, GRAPHITE[E]: 1},
+            GRAPHITE,
+            ELECTROLYTE,
+        ),
+        (
+            SEI_INTERCALATION,
+            {GRAPHITE[LI]: -1, SEI[LI_ION]: 1, GRAPHITE[E]: 1},
+            GRAPHITE,
+            SEI,
+        ),
+        (ELECTRON_TRANSFER, {SEI[E]: -1, GRAPHITE[E]: 1}, GRAPHITE, SEI),
+        (ION_TRANSFER, {SEI[LI_ION]: -1, ELECTROLYTE[LI_ION]: 1}, SEI, ELECTROLYTE),
+        (
+            FORMATION,
+            {
+                SEI[PRODUCT]: -1,
+                ELECTROLYTE[LI_ION]: 1,
+                ELECTROLYTE[SOLVENT]: 1,
+                SEI[E]: 1,
+            },
+            SEI,
+            ELECTROLYTE,
+        ),
     ],
 )
-def test_reactions_of_the_paper(new, before):
-    """Each reaction is the one declared before the redesign, in the direction
-    in which a positive (anodic) current density runs it. Before, electron
-    transfer alone was written in that direction."""
-    direction = 1 if before.rate(1.0) > 0 else -1
-    assert (direction == 1) == (new is ELECTRON_TRANSFER)
-    written_before = {
-        (species.name, phase.name): direction * nu
-        for species, phase, nu in before.stoichiometry
-    }
-    assert {
-        (c.species.name, c.phase.name): nu for c, nu in new.stoichiometry.items()
-    } == written_before
-    # Anodic: the phase on the side of the active material loses the charge
-    # that the one on the side of the electrolyte gains.
-    inner, outer = before.current
-    phases = {phase.name: phase for phase in new.phases}
-    assert new.charge_into(phases[outer.name]) == 1
-    assert new.charge_into(phases[inner.name]) == -1
+def test_reactions_of_the_paper(reaction, stoichiometry, inner, outer):
+    """Each reaction of SEI 2, in the direction in which a positive (anodic)
+    current density runs it: the phase on the side of the active material
+    loses the charge that the one on the side of the electrolyte gains."""
+    assert dict(reaction.stoichiometry) == stoichiometry
+    assert reaction.charge_into(outer) == 1
+    assert reaction.charge_into(inner) == -1
 
 
 def test_reaction_phases_and_regions():

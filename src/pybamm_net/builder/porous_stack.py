@@ -8,7 +8,6 @@ import pybamm
 from .. import constitutive
 from ..constitutive.thermodynamics import F
 from ..definition import (
-    Charge,
     Conduction,
     Definition,
     Immobile,
@@ -21,9 +20,8 @@ from ..definition import (
     TwoCarrierTransport,
 )
 from ..definition import Equilibrium as AtEquilibrium
-from ..geometry import Domain, Scale, Shell, sphere_specific_area
+from ..geometry import Domain, Shell, sphere_specific_area
 from ..species import Balance, ChargeBalance, Conservation, Exchange
-from ..species.declarations import Phase as ReducedPhase
 from .parameters import Parameters, title
 from .physics import (
     equilibrium,
@@ -160,20 +158,6 @@ def _moved_by(laws: ResolvedPhase, species, kind):
         if isinstance(law, kind) and species in law.species:
             return law
     return None
-
-
-def _reduced(laws: ResolvedPhase, species, **scales) -> ReducedPhase:
-    """The phase as the balances of the layers below take it: with one mobile
-    species and the scales on which it and the charge move."""
-    balancing = ()
-    if species.charge != 0:
-        balancing = tuple(
-            fixed for fixed, law in laws.unknowns.fixed if isinstance(law, Charge)
-        )
-    phase = laws.phase
-    return ReducedPhase(
-        phase.name, phase.species, mobile=species, neutralised_by=balancing, **scales
-    )
 
 
 def build_porous_stack(built) -> None:
@@ -512,12 +496,9 @@ def build_porous_stack(built) -> None:
     for phase, solid in solids.items():
         Layer = title(solid.layer.name)
         diffusion = lattice_diffusion(solid.laws, solid.mixing, solid.y, T, parameters)
-        reduced = _reduced(
-            solid.laws, solid.guest, scale=Scale.MICRO, charge_scale=Scale.MACRO
-        )
         conservation.add(
             Balance(
-                reduced,
+                phase.name,
                 solid.particle,
                 solid.y,
                 diffusion.gradient_coefficient(solid.y),
@@ -537,7 +518,7 @@ def build_porous_stack(built) -> None:
             ends["boundary_currents"] = {second[1]: applied}
         balance = conservation.add_charge(
             ChargeBalance(
-                reduced,
+                phase.name,
                 solid.layer,
                 solid.phi,
                 conductivity,
@@ -551,7 +532,6 @@ def build_porous_stack(built) -> None:
 
     for phase, shell in shells.items():
         geometry, transport = shell.geometry, shell.closure
-        reduced = _reduced(shell.laws, shell.ion, scale=Scale.MICRO)
         inner = {}
         if shell.at_rest is None:
             inner["exchanges"] = [Exchange(shell.current_out["inner"], side="left")]
@@ -563,7 +543,7 @@ def build_porous_stack(built) -> None:
         inner["exchanges"].append(Exchange(shell.current_out["outer"], side="right"))
         balance = conservation.add_charge(
             ChargeBalance(
-                reduced,
+                phase.name,
                 geometry,
                 shell.psi,
                 transport.conductivity(shell.y),
@@ -574,7 +554,7 @@ def build_porous_stack(built) -> None:
         )
         conservation.add(
             Balance(
-                reduced,
+                phase.name,
                 geometry,
                 shell.y,
                 transport.gradient_coefficient(shell.y),
@@ -638,10 +618,9 @@ def build_porous_stack(built) -> None:
 
     specific_area = along_the_stack(pore_area)
     i_e = closure.current(y_e, phi_e, efficiency)
-    reduced_pore = _reduced(pore_laws, ion)
     conservation.add(
         Balance(
-            reduced_pore,
+            pore.name,
             cell,
             y_e,
             closure.gradient_coefficient(y_e, efficiency),
@@ -655,7 +634,7 @@ def build_porous_stack(built) -> None:
     )
     conservation.add_charge(
         ChargeBalance(
-            reduced_pore,
+            pore.name,
             cell,
             phi_e,
             closure.conductivity(y_e, efficiency),
@@ -737,7 +716,7 @@ def build_porous_stack(built) -> None:
         f"{Pore} current density [A.m-2]": i_e,
         f"{Pore} volume fraction": porosity,
         "Interfacial current density [A.m-2]": along_the_stack(current_density),
-        f"Total {ion} in {pore} [mol]": conservation.total(reduced_pore) * area,
+        f"Total {ion} in {pore} [mol]": conservation.total(pore.name) * area,
     }
     for phase, solid in solids.items():
         Phase_ = title(phase.name)
@@ -759,7 +738,7 @@ def build_porous_stack(built) -> None:
             * solid.y_surface,
             f"{Phase_} electrostatic potential [V]": solid.phi,
             f"Total {solid.guest} in {phase} [mol]": conservation[
-                _reduced(solid.laws, solid.guest, scale=Scale.MICRO), solid.particle
+                phase.name, solid.particle
             ].amount
             * area,
             f"{Phase_} volume fraction": pybamm.PrimaryBroadcast(
@@ -804,7 +783,7 @@ def build_porous_stack(built) -> None:
             f"{Region_} outer-face specific area [m-1]": geometry.outer_specific_area,
             f"{Phase_} volume fraction": geometry.volume_fraction,
             f"Total {shell.ion} in {phase} [mol]": conservation[
-                _reduced(shell.laws, shell.ion, scale=Scale.MICRO), shell.domain
+                phase.name, shell.domain
             ].amount
             * area,
         }

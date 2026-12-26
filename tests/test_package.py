@@ -6,8 +6,18 @@ import pytest
 
 import pybamm_net
 
-# Bottom to top: each layer may import only from the layers before it.
-LAYERS = ["geometry", "species", "constitutive", "reactions", "assembly"]
+# Bottom to top: each layer may import only from the layers before it. The
+# definition of a model is data and depends on none of them.
+LAYERS = [
+    "definition",
+    "geometry",
+    "species",
+    "constitutive",
+    "reactions",
+    "parameters",
+    "builder",
+    "prebuilt",
+]
 SRC = Path(pybamm_net.__file__).parent
 
 
@@ -31,11 +41,14 @@ def test_entry_points(group):
 
 
 def test_registered_entry_points():
-    from pybamm_net.assembly import FullCell
-    from pybamm_net.parameters.lgm50_net import get_parameter_values
+    from pybamm_net.parameters import lgm50_net, lgm50_net_sei
 
-    assert pybamm_net.models["FullCell"] is FullCell
-    assert pybamm_net.parameter_sets["LGM50_NET"] is get_parameter_values
+    assert pybamm_net.models["FullCell"] is pybamm_net.FullCell
+    assert pybamm_net.models["FullCellWithSEI"] is pybamm_net.FullCellWithSEI
+    assert pybamm_net.parameter_sets["LGM50_NET"] is lgm50_net.get_parameter_values
+    assert (
+        pybamm_net.parameter_sets["LGM50_NET_SEI"] is lgm50_net_sei.get_parameter_values
+    )
 
 
 def _imported_layers(path: Path) -> set[str]:
@@ -69,6 +82,6 @@ def test_layers_depend_downward_only(layer):
 def test_layer_check_sees_relative_imports(tmp_path, monkeypatch):
     module = tmp_path / "species" / "bad.py"
     module.parent.mkdir()
-    module.write_text("from ..assembly import x\nfrom .. import reactions\n")
+    module.write_text("from ..builder import x\nfrom .. import reactions\n")
     monkeypatch.setattr(f"{__name__}.SRC", tmp_path)
-    assert _imported_layers(module) == {"assembly", "reactions"}
+    assert _imported_layers(module) == {"builder", "reactions"}

@@ -29,14 +29,12 @@ Homepage = "https://github.com/mmsg-warwick/pybamm-net"
 # Entry-point groups, read by pybamm_net.models and
 # pybamm_net.parameter_sets.
 [project.entry-points."models"]
-FullCell = "pybamm_net.assembly.full_cell:FullCell"
-FullCellWithSEI = "pybamm_net.assembly.full_cell:FullCellWithSEI"
-GrowthLimitedSEI = "pybamm_net.assembly.reduced:GrowthLimitedSEI"
+FullCell = "pybamm_net.prebuilt.cells:FullCell"
+FullCellWithSEI = "pybamm_net.prebuilt.cells:FullCellWithSEI"
 
 [project.entry-points."parameter_sets"]
-Chen2020_NET = "pybamm_net.parameters.chen2020_net:get_parameter_values"
-Chen2020_NET_SEI = "pybamm_net.parameters.chen2020_net_sei:get_parameter_values"
 LGM50_NET = "pybamm_net.parameters.lgm50_net:get_parameter_values"
+LGM50_NET_SEI = "pybamm_net.parameters.lgm50_net_sei:get_parameter_values"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8", "nbmake>=1.5", {include-group = "docs"}]

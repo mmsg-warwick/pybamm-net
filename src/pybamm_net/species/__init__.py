@@ -1,16 +1,6 @@
-"""Layer 2: species and phase declarations, generic conservation laws."""
+"""Generic conservation laws and the homogenisation rule."""
 
-from .conservation import Balance, ChargeBalance, Conservation, Deposit
-from .declarations import Phase, Species
+from .conservation import Balance, ChargeBalance, Conservation
 from .homogenisation import Exchange, homogenise
 
-__all__ = [
-    "Balance",
-    "ChargeBalance",
-    "Conservation",
-    "Deposit",
-    "Exchange",
-    "Phase",
-    "Species",
-    "homogenise",
-]
+__all__ = ["Balance", "ChargeBalance", "Conservation", "Exchange", "homogenise"]

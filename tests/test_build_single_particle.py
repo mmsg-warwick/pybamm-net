@@ -11,7 +11,6 @@ from pybamm_net.constitutive.thermodynamics import F, R
 from pybamm_net.geometry import Domain
 from pybamm_net.reactions import butler_volmer
 from pybamm_net.species import Balance, Conservation, Exchange
-from pybamm_net.species.sei2 import ACTIVE_MATERIAL
 
 PARTICLES, PORES = net.Region("negative particle"), net.Region("pores")
 LATTICE = net.Species("lattice", charge=1)
@@ -117,7 +116,7 @@ def by_hand():
     conservation = Conservation()
     balance = conservation.add(
         Balance(
-            ACTIVE_MATERIAL,
+            "graphite",
             domain,
             y,
             diffusion.gradient_coefficient(y),
@@ -386,13 +385,13 @@ def test_a_third_phase_has_no_place():
         )
 
 
-def test_open_circuit_potential_is_a_free_energy_of_mixing(solution):
+def test_measured_mixing_is_a_free_energy_of_mixing(solution):
     """With the open-circuit potential of the lattice gas, the law that reads
     the free energy of mixing off a curve gives the particle of the lattice
     gas; and a coefficient may be a function of the composition."""
     lattice_gas = constitutive.LatticeGas(beta=BETA)
     measured = net.PhaseLaws(
-        mixing=net.OpenCircuitPotential(LI, LATTICE),
+        mixing=net.MeasuredMixing(LI, LATTICE),
         transport=GRAPHITE_LAWS.transport,
     )
     model = particle(laws={GRAPHITE: measured})

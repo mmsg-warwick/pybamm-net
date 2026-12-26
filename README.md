@@ -5,19 +5,24 @@ models assembled from declared species, phases and reactions. The first is the
 homogenised model of Manmi, Pohl, Landstorfer and Brosa Planella, *A Homogenised Model for SEI
 Growth in Porous Electrodes*.
 
-There are two models of the cell: `FullCell`, without an SEI, and `FullCellWithSEI`,
-with a growing SEI on the negative particles. `GrowthLimitedSEI` is the reduced
-model B of one particle and its layer, a check on the second. The design and scope are in
-[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md).
+A model is declared, not written: regions, the species in them, the reactions
+between those species and the constitutive laws. What is not arguable, such as
+conservation, is built in; what is arguable is specified; the equations are
+derived from there. The design and scope are in
+[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md), and a summary of the API in
+[docs/API_SUMMARY.md](docs/API_SUMMARY.md).
+
+Two cells are ready to solve: `FullCell`, without an SEI, and
+`FullCellWithSEI`, with a growing SEI on the negative particles.
 
 ```python
 import pybamm
-from pybamm_net.assembly import FullCell, FullCellWithSEI
+import pybamm_net as net
 
-solution = pybamm.Simulation(FullCell()).solve([0, 600])
-solution.plot()
+solution = pybamm.Simulation(net.FullCell()).solve([0, 600])
+solution.plot(["Voltage [V]", "Electrolyte concentration of Li+ [mol.m-3]"])
 
-with_sei = pybamm.Simulation(FullCellWithSEI()).solve([0, 600])
+with_sei = pybamm.Simulation(net.FullCellWithSEI()).solve([0, 600])
 print(with_sei["X-averaged SEI thickness [m]"].entries[-1])
 ```
 
@@ -27,16 +32,13 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 
 | Notebook | What it shows |
 | --- | --- |
-| [01-mixing-functions](examples/01-mixing-functions.ipynb) | lattice gas, solvation mixture, Redlich-Kister, mixing functions from an open-circuit potential, adding your own |
-| [02-building-a-model](examples/02-building-a-model.ipynb) | species, phases, domains, transport closures, effective properties and a generated balance |
-| [03-full-cell](examples/03-full-cell.ipynb) | the SEI-free full cell, lithium conservation, kinetics, pluggable rules and mixing functions |
-| [04-experiments](examples/04-experiments.ipynb) | constant current, voltage and power steps, and rests |
-| [05-measured-properties-and-dfn](examples/05-measured-properties-and-dfn.ipynb) | measured property functions, the comparison with PyBaMM's DFN, potentials against lithium |
-| [06-reactions](examples/06-reactions.ipynb) | declaring reactions over species, equilibrium potentials, the reactions of the SEI, one-sided kinetics |
-| [07-building-the-dfn](examples/07-building-the-dfn.ipynb) | the DFN-equivalent model assembled by hand from declarations, against `FullCell` and PyBaMM's DFN |
-| [08-a-layer-on-a-particle](examples/08-a-layer-on-a-particle.ipynb) | a shell on a particle: diffusion across it, a layer that grows, its potential solved as a field, layers that grow out of the electrolyte and close the pore |
-| [09-a-cell-with-sei](examples/09-a-cell-with-sei.ipynb) | the full cell with a growing SEI: a discharge, storage, cycling, and the layer switched off |
-| [10-figures-of-the-paper](examples/10-figures-of-the-paper.ipynb) | the three figures of the paper: the limit of a DFN model, lithium over a month of daily use, a year of storage against the reduced model B |
+| [01-quick-start](examples/01-quick-start.ipynb) | the prebuilt cells: a discharge, parameters, experiments, a month of SEI growth |
+| [02-declaring-a-model](examples/02-declaring-a-model.ipynb) | regions, species, phases, and reactions written as equations |
+| [03-the-laws-of-a-model](examples/03-the-laws-of-a-model.ipynb) | the constitutive laws of each phase and reaction, by slot, and what they leave to solve for |
+| [04-building-a-particle](examples/04-building-a-particle.ipynb) | the smallest model made from a definition: one particle in a reservoir |
+| [05-building-a-cell](examples/05-building-a-cell.ipynb) | the cell from its blocks: a porous stack, terminals, parameters, experiments |
+| [06-a-layer-that-grows](examples/06-a-layer-that-grows.ipynb) | the SEI as an addition to the cell: a shell, four reactions, growth and volume |
+| [07-a-cell-and-the-dfn](examples/07-a-cell-and-the-dfn.ipynb) | the Doyle-Fuller-Newman model that a cell amounts to, and a free energy of mixing read off an open-circuit potential |
 
 ## Install
 
@@ -56,15 +58,17 @@ uv run pytest --nbmake examples  # run the example notebooks
 
 ## Layout
 
-The package is layered, and each layer imports only from the layers below it:
+| Package | Responsibility |
+| --- | --- |
+| `pybamm_net.definition` | regions, species, phases, reactions and laws: the definition of a model, as data that does not use PyBaMM |
+| `pybamm_net.representation` | how the regions are realised: a single particle, a porous stack |
+| `pybamm_net.builder` | `Model`: a definition and a representation built into a PyBaMM model |
+| `pybamm_net.prebuilt` | the cells that are ready to solve, and the DFN that a cell amounts to |
+| `pybamm_net.parameters` | parameter sets |
 
-| Layer | Package | Responsibility |
-| --- | --- | --- |
-| 5 | `pybamm_net.assembly` | submodels, cell boundary conditions, PyBaMM models |
-| 4 | `pybamm_net.reactions` | stoichiometry, kinetics, interface conditions |
-| 3 | `pybamm_net.constitutive` | thermodynamics, transport closures, effective properties |
-| 2 | `pybamm_net.species` | species and phase declarations, generic conservation |
-| 1 | `pybamm_net.geometry` | domains, meshes, transport scales |
+Underneath the builder are internal layers, each importing only from those
+below it: `reactions` (kinetics), `constitutive` (thermodynamics, transport,
+effective properties), `species` (generic balances) and `geometry` (domains).
 
 ## Licence
 

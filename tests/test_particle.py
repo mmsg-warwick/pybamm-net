@@ -13,7 +13,9 @@ from pybamm_net.constitutive import (
 from pybamm_net.constitutive.thermodynamics import F
 from pybamm_net.geometry import Domain, sphere_specific_area
 from pybamm_net.species import Balance, Conservation, Exchange
-from pybamm_net.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE
+
+ACTIVE_MATERIAL = "active material"
+ELECTROLYTE = "electrolyte"
 
 
 def discretise(model, lengths, n_points=20):

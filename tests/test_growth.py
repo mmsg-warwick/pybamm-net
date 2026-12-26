@@ -1,24 +1,15 @@
-"""Step 11: a reaction that makes an immobile product moves the outer face of
-a layer, which takes volume from the pore and binds lithium."""
+"""A reaction that makes an immobile product moves the outer face of a layer,
+which takes volume from the pore and binds lithium."""
 
 import numpy as np
 import pybamm
 import pytest
 
 from pybamm_net.constitutive import SolvationMixture, closure_event, occupancy
-from pybamm_net.constitutive.thermodynamics import F
 from pybamm_net.geometry import Domain, Shell
-from pybamm_net.reactions import Reaction
-from pybamm_net.reactions.sei2 import FORMATION, ION_TRANSFER
-from pybamm_net.species import Balance, Conservation, Deposit, Exchange
-from pybamm_net.species.sei2 import (
-    ELECTROLYTE,
-    ELECTRON,
-    LITHIUM_ION,
-    SEI,
-    SEI_PRODUCT,
-    SOLVENT,
-)
+from pybamm_net.species import Balance, Conservation, Exchange
+
+ELECTROLYTE = "electrolyte"
 
 ZETA = 1e-6  # particle radius [m]
 EPS_S = 0.5  # volume fraction of the particles
@@ -29,37 +20,6 @@ C_TOT = 1.6e4  # [mol.m-3]
 D = 1e-10  # [m2.s-1]
 WIDTH = 1e-4  # [m]
 Y_0 = 0.06
-
-# Reactions ----------------------------------------------------------------------
-
-
-def test_formation_makes_product_at_the_rate_it_takes_lithium():
-    j = -3.0  # cathodic: formation runs
-    assert FORMATION.rate(j) == pytest.approx(3.0 / F)
-    made = FORMATION.production(SEI_PRODUCT, SEI, j)
-    assert made == pytest.approx(3.0 / F)
-    assert made == pytest.approx(FORMATION.outward_flux(ELECTROLYTE, j))
-    assert FORMATION.production(SOLVENT, ELECTROLYTE, j) == pytest.approx(-made)
-
-
-def test_production_does_not_depend_on_the_direction_of_writing():
-    backwards = Reaction.from_sides(
-        "dissolution",
-        left=[(SEI_PRODUCT, SEI)],
-        right=[(LITHIUM_ION, ELECTROLYTE), (SOLVENT, ELECTROLYTE), (ELECTRON, SEI)],
-        current=(SEI, ELECTROLYTE),
-    )
-    j = -3.0
-    assert backwards.rate(j) == pytest.approx(-FORMATION.rate(j))
-    assert backwards.production(SEI_PRODUCT, SEI, j) == pytest.approx(
-        FORMATION.production(SEI_PRODUCT, SEI, j)
-    )
-
-
-def test_production_of_a_species_that_is_not_in_the_reaction():
-    with pytest.raises(ValueError, match="has no 'SEI product'"):
-        ION_TRANSFER.production(SEI_PRODUCT, SEI, 1.0)
-
 
 # Geometry -----------------------------------------------------------------------
 
@@ -96,47 +56,6 @@ def test_quantities_per_volume_need_the_specific_area():
             getattr(shell, name)
 
 
-# The product ----------------------------------------------------------------------
-
-
-def test_deposit():
-    deposit = Deposit(SEI, SEI_PRODUCT, molar_volume=5e-5, lithium_content=2.0)
-    assert deposit.thickness_rate(4e-8) == pytest.approx(2e-12)
-    shell = shell_of(L_0)
-    assert deposit.density(shell) == pytest.approx(2 * shell.volume_fraction / 5e-5)
-    with pytest.raises(ValueError, match="no macroscale domain"):
-        deposit.amount(shell)
-
-
-def test_bound_lithium_follows_the_production():
-    """d(density)/dt is the outer area times the production times the lithium
-    in the product."""
-    deposit = Deposit(SEI, SEI_PRODUCT, molar_volume=5e-5, lithium_content=2.0)
-    production, step = 4e-8, 1e-3
-    rate = deposit.thickness_rate(production)
-    shell = shell_of(L_0, rate)
-    after, before = shell_of(L_0 + rate * step), shell_of(L_0 - rate * step)
-    derivative = (deposit.density(after) - deposit.density(before)) / (2 * step)
-    assert derivative == pytest.approx(
-        2.0 * shell.outer_specific_area * production, rel=1e-6
-    )
-
-
-def test_deposit_is_an_immobile_species_of_its_phase():
-    with pytest.raises(ValueError, match="is not a species"):
-        Deposit(ELECTROLYTE, SEI_PRODUCT, 5e-5)
-    with pytest.raises(ValueError, match="shares the occupancy"):
-        Deposit(SEI, LITHIUM_ION, 5e-5)
-
-
-def test_a_phase_has_one_deposit_per_shell():
-    deposit = Deposit(SEI, SEI_PRODUCT, 5e-5)
-    conservation, shell = Conservation(), shell_of(L_0)
-    conservation.add_deposit(deposit, shell)
-    with pytest.raises(ValueError, match="already has a deposit"):
-        conservation.add_deposit(deposit, shell)
-
-
 # The event ------------------------------------------------------------------------
 
 
@@ -154,23 +73,21 @@ def test_closure_event():
 
 def growing_layers(molar_volume, rate_constant, t_end, n_points=20, margin=1e-3):
     """An electrode with closed ends whose electrolyte is turned into layers
-    on its particles, faster towards the right. The formation current density
-    is j = -F k y_e (1 + x / width) on the outer faces."""
+    on its particles, faster towards the right: on the outer faces the product
+    is made at the rate k y_e (1 + x / width), from a lithium ion each time,
+    and each mole of it takes up ``molar_volume``."""
     electrode = Domain("negative electrode", "x_n")
     mixing = SolvationMixture(kappa=4.0)
     y = occupancy("y", mixing, electrode)
     thickness = electrode.variable("Thickness [m]")
     x = electrode.spatial_variable
 
-    j = -F * rate_constant * y * (1 + x / WIDTH)
-    deposit = Deposit(SEI, SEI_PRODUCT, molar_volume)
+    production = rate_constant * y * (1 + x / WIDTH)
     shell = Shell(
         Shell.coordinate_domain("negative particle layer", "xi", parent=electrode),
         ZETA,
         thickness,
-        thickness_rate=deposit.thickness_rate(
-            FORMATION.production(SEI_PRODUCT, SEI, j)
-        ),
+        thickness_rate=molar_volume * production,
         specific_area=AREA,
     )
     porosity = EPS_0 - shell.volume_fraction_gained(L_0)
@@ -185,14 +102,11 @@ def growing_layers(molar_volume, rate_constant, t_end, n_points=20, margin=1e-3)
             site_concentration=C_TOT,
             volume_fraction=porosity,
             volume_fraction_rate=-shell.volume_fraction_rate,
-            exchanges=[
-                Exchange(
-                    FORMATION.outward_flux(ELECTROLYTE, j), shell.outer_specific_area
-                )
-            ],
+            exchanges=[Exchange(production, shell.outer_specific_area)],
         )
     )
-    conservation.add_deposit(deposit, shell)
+    in_electrolyte = conservation.total(ELECTROLYTE)
+    bound = pybamm.Integral(shell.volume_fraction / molar_volume, x)
 
     model = pybamm.BaseModel()
     model.rhs = {**conservation.rhs, thickness: shell.thickness_rate}
@@ -203,9 +117,9 @@ def growing_layers(molar_volume, rate_constant, t_end, n_points=20, margin=1e-3)
         "y": y,
         "Thickness [m]": thickness,
         "Porosity": porosity,
-        "Electrolyte lithium [mol.m-2]": conservation.total(ELECTROLYTE),
-        "Bound lithium [mol.m-2]": conservation.total(SEI),
-        "Total lithium [mol.m-2]": conservation.total(ELECTROLYTE, SEI),
+        "Electrolyte lithium [mol.m-2]": in_electrolyte,
+        "Bound lithium [mol.m-2]": bound,
+        "Total lithium [mol.m-2]": in_electrolyte + bound,
     }
     mesh = pybamm.Mesh(
         pybamm.Geometry(electrode.geometry(0, WIDTH)),

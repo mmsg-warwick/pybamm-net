@@ -12,8 +12,8 @@ from ..definition import (
     ButlerVolmer,
     Constituent,
     LatticeGas,
+    MeasuredMixing,
     OneWay,
-    OpenCircuitPotential,
     Phase,
     Reaction,
     RedlichKister,
@@ -38,7 +38,7 @@ def mixing_function(
     """The mixing function of a phase at the temperature T, with its
     parameters."""
     law, phase = resolved.laws.mixing, resolved.phase
-    if isinstance(law, OpenCircuitPotential):
+    if isinstance(law, MeasuredMixing):
         Name = title(phase.name)
         name, argument = f"{Name} open-circuit potential [V]", f"{Name} occupancy"
         parameters.record(
@@ -310,6 +310,40 @@ def equilibrium(
     return Equilibrium(source, sink, charge, U)
 
 
+def exchange_current_density(
+    reaction: Reaction,
+    concentrations: dict[Phase, tuple[Any, Any]],
+    T,
+    parameters: Parameters,
+):
+    """The exchange-current density of a reaction [A.m-2], which may depend
+    on the concentrations at the interface: ``concentrations`` has, for each
+    phase, the species whose occupancy is its composition and its
+    concentration there [mol.m-3]."""
+    return parameters.function(
+        f"{title(reaction.name)} exchange-current density [A.m-2]",
+        f"Exchange-current density of {reaction.equation}, as written; it does "
+        "not depend on the direction",
+        {
+            f"Concentration of {concentrations[phase][0]} in {phase} [mol.m-3]": (
+                concentrations[phase][1]
+            )
+            for phase in reaction.phases
+        }
+        | {"Temperature [K]": T},
+    )
+
+
+def charge_transfer_coefficient(reaction: Reaction, parameters: Parameters):
+    """The charge-transfer coefficient of a reaction."""
+    return parameters(
+        f"{title(reaction.name)} charge-transfer coefficient [-]",
+        f"Charge-transfer coefficient alpha of the backward direction of "
+        f"{reaction.equation}, as written: the forward one has 1 - alpha, and the "
+        "two swap if the equation is turned round",
+    )
+
+
 def interface(
     resolved: ResolvedReaction,
     log_activities: dict[Constituent, Any],
@@ -328,30 +362,13 @@ def interface(
     source, sink, charge, U = rest.source, rest.sink, rest.charge, rest.potential
     eta = potentials[source] - potentials[sink] - U
 
-    Name = title(reaction.name)
-    written = f"of {reaction.equation}, as written"
     kinetics, direction = laws.kinetics, None
     if isinstance(kinetics, OneWay):
         kinetics, direction = kinetics.law, kinetics.direction
     if not isinstance(kinetics, ButlerVolmer):
         raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
-    j0 = parameters.function(
-        f"{Name} exchange-current density [A.m-2]",
-        f"Exchange-current density {written}; it does not depend on the direction",
-        {
-            f"Concentration of {concentrations[phase][0]} in {phase} [mol.m-3]": (
-                concentrations[phase][1]
-            )
-            for phase in reaction.phases
-        }
-        | {"Temperature [K]": T},
-    )
-    alpha = parameters(
-        f"{Name} charge-transfer coefficient [-]",
-        f"Charge-transfer coefficient alpha of the backward direction {written}: "
-        "the forward one has 1 - alpha, and the two swap if the equation is "
-        "turned round",
-    )
+    j0 = exchange_current_density(reaction, concentrations, T, parameters)
+    alpha = charge_transfer_coefficient(reaction, parameters)
     current_density = butler_volmer(j0, eta, T, alpha)
     if direction is not None:
         # a smooth switch on the sign of the driving force: the rate is still

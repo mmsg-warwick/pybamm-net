@@ -61,6 +61,8 @@ class Model(pybamm.lithium_ion.BaseModel):
         the one its free energy of mixing is written in.
     name
         Name of the PyBaMM model; one is made from the phases if not given.
+    default_parameter_values
+        The parameter values that a simulation takes if it is given none.
 
     Attributes
     ----------
@@ -88,21 +90,31 @@ class Model(pybamm.lithium_ion.BaseModel):
         terminals: tuple[Constituent, Constituent] | None = None,
         solve_for=None,
         name: str | None = None,
+        default_parameter_values: pybamm.ParameterValues | None = None,
     ):
         definition = Definition(phases, reactions, constitutive, terminals)
-        self._build(definition, representation, solve_for, name)
+        self._build(
+            definition, representation, solve_for, name, default_parameter_values
+        )
 
     @classmethod
     def from_definition(
-        cls, definition: Definition, representation, solve_for=None, name=None
+        cls,
+        definition: Definition,
+        representation,
+        solve_for=None,
+        name=None,
+        default_parameter_values=None,
     ) -> "Model":
         """The model of a definition that already exists, for a representation
         of its geometry."""
         model = cls.__new__(cls)
-        model._build(definition, representation, solve_for, name)
+        model._build(
+            definition, representation, solve_for, name, default_parameter_values
+        )
         return model
 
-    def _build(self, definition, representation, solve_for, name):
+    def _build(self, definition, representation, solve_for, name, default_values):
         if not isinstance(definition, Definition):
             msg = f"A model is built from a Definition, not from {definition!r}"
             raise TypeError(msg)
@@ -127,6 +139,7 @@ class Model(pybamm.lithium_ion.BaseModel):
         self.representation = representation
         self.parameter_descriptions: dict[str, str] = {}
         self.placements: dict[Reaction, str] = {}
+        self._default_parameter_values = default_values
         self._geometry: dict = {}
         self._var_pts: dict = {}
         BUILDERS[type(representation)](self)
@@ -174,6 +187,15 @@ class Model(pybamm.lithium_ion.BaseModel):
         )
 
     # What PyBaMM needs to solve it ------------------------------------------------
+
+    @property
+    def default_parameter_values(self):
+        """The parameter values that a simulation takes if it is given none:
+        those that the model was made with, and otherwise none, so that
+        PyBaMM names the first parameter that has no value."""
+        if self._default_parameter_values is None:
+            return pybamm.ParameterValues({})
+        return self._default_parameter_values.copy()
 
     @property
     def default_geometry(self):

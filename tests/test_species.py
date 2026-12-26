@@ -7,61 +7,13 @@ from pybamm_net.species import (
     ChargeBalance,
     Conservation,
     Exchange,
-    Phase,
-    Species,
     homogenise,
 )
-from pybamm_net.species.sei2 import (
-    ACTIVE_MATERIAL,
-    ANION,
-    ELECTROLYTE,
-    ELECTRON,
-    LITHIUM_ION,
-    SEI,
-    SOLVENT,
-)
 
-# Declarations -------------------------------------------------------------------
-
-
-def test_sei2_table_1():
-    assert [s.name for s in ELECTROLYTE.reduced] == ["Li+", "anion"]
-    assert [s.name for s in SEI.reduced] == ["Li+", "e-"]
-    assert [s.name for s in ACTIVE_MATERIAL.reduced] == ["Li"]
-    # z of Eq. (5): zero in the active material
-    assert ACTIVE_MATERIAL.charge_number == 0
-    assert ELECTROLYTE.charge_number == SEI.charge_number == 1
-    assert ELECTROLYTE.scale is Scale.MACRO
-    assert ACTIVE_MATERIAL.scale is SEI.scale is Scale.MICRO
-
-
-def test_phase_must_be_electroneutral():
-    with pytest.raises(ValueError, match=r"not electroneutral.*\+1"):
-        Phase("electrolyte", (SOLVENT, LITHIUM_ION, ANION), mobile=LITHIUM_ION)
-    with pytest.raises(ValueError, match=r"not electroneutral.*-1"):
-        Phase(
-            "electrolyte",
-            (LITHIUM_ION, ANION, ELECTRON),
-            mobile=LITHIUM_ION,
-            neutralised_by=(ANION, ELECTRON),
-        )
-
-
-def test_phase_species_must_be_declared():
-    with pytest.raises(ValueError, match="'anion' is not a species"):
-        Phase("p", (SOLVENT, LITHIUM_ION), LITHIUM_ION, neutralised_by=(ANION,))
-    with pytest.raises(ValueError, match="'Li\\+' is not a species"):
-        Phase("p", (SOLVENT,), mobile=LITHIUM_ION)
-    with pytest.raises(ValueError, match="declares a species twice"):
-        Phase("p", (SOLVENT, Species("solvent", charge=1)), mobile=SOLVENT)
-    with pytest.raises(ValueError, match="cannot neutralise itself"):
-        Phase("p", (SOLVENT,), mobile=SOLVENT, neutralised_by=(SOLVENT,))
-
-
-def test_phase_accepts_lists():
-    phase = Phase("p", [SOLVENT, LITHIUM_ION, ANION], LITHIUM_ION, [ANION])
-    assert phase == Phase("p", (SOLVENT, LITHIUM_ION, ANION), LITHIUM_ION, (ANION,))
-
+# Names of the phases whose balances are written
+ACTIVE_MATERIAL = "active material"
+ELECTROLYTE = "electrolyte"
+SEI = "SEI"
 
 # Domains ------------------------------------------------------------------------
 
@@ -132,25 +84,25 @@ def test_sphere_specific_area():
 
 
 def test_micro_exchange_is_a_boundary_flux():
-    source, fluxes = homogenise(ACTIVE_MATERIAL, (Exchange(3.0), Exchange(0.5)))
+    source, fluxes = homogenise(Scale.MICRO, (Exchange(3.0), Exchange(0.5)))
     assert source == 0
     assert fluxes == {"right": 3.5}
 
 
 def test_macro_exchange_is_a_source():
     exchanges = (Exchange(3.0, specific_area=100.0), Exchange(-1.0, 10.0))
-    source, fluxes = homogenise(ELECTROLYTE, exchanges)
+    source, fluxes = homogenise(Scale.MACRO, exchanges)
     assert source == pytest.approx(-290.0)
     assert fluxes == {}
 
 
 def test_macro_exchange_needs_specific_area():
-    with pytest.raises(ValueError, match="need a specific area"):
-        homogenise(ELECTROLYTE, (Exchange(3.0),))
+    with pytest.raises(ValueError, match=r"of electrolyte .* need a specific area"):
+        homogenise(Scale.MACRO, (Exchange(3.0),), ELECTROLYTE)
 
 
 def test_exchange_side():
-    assert homogenise(SEI, (Exchange(1.0, side="left"), Exchange(2.0))) == (
+    assert homogenise(Scale.MICRO, (Exchange(1.0, side="left"), Exchange(2.0))) == (
         0,
         {"left": 1.0, "right": 2.0},
     )
@@ -217,8 +169,6 @@ def test_boundary_condition_extrapolates_the_coefficient():
 
 
 def test_balance_checks():
-    with pytest.raises(ValueError, match=r"macroscale but domain .* is microscale"):
-        balance(ELECTROLYTE, PARTICLE)
     with pytest.raises(ValueError, match="boundary_fluxes has keys"):
         balance(boundary_fluxes={"top": 1.0})
     with pytest.raises(ValueError, match="given twice"):
@@ -286,18 +236,14 @@ def charge_balance(phase=ACTIVE_MATERIAL, domain=ELECTRODE, **kwargs):
     return ChargeBalance(phase, domain, phi, **({"conductivity": 5.0} | kwargs))
 
 
-def test_current_scale_of_the_phases():
-    # lithium stays in the particle, electrons cross the electrode
-    assert ACTIVE_MATERIAL.scale is Scale.MICRO
-    assert ACTIVE_MATERIAL.charge_scale is Scale.MACRO
-    assert ELECTROLYTE.charge_scale is Scale.MACRO
-    assert SEI.charge_scale is Scale.MICRO
-
-
-def test_charge_exchange_follows_the_current_scale():
+def test_exchange_follows_the_scale_of_the_domain():
+    """Lithium stays in the particle and electrons cross the electrode: the
+    same exchange is a boundary flux of the one and a source of the other."""
     exchanges = (Exchange(3.0, specific_area=100.0),)
-    assert homogenise(ACTIVE_MATERIAL, exchanges, charge=True) == (-300.0, {})
-    assert homogenise(ACTIVE_MATERIAL, exchanges) == (0, {"right": 3.0})
+    assert homogenise(Scale.MACRO, exchanges) == (-300.0, {})
+    assert homogenise(Scale.MICRO, exchanges) == (0, {"right": 3.0})
+    assert charge_balance(exchanges=exchanges)._exchanged == -300.0
+    assert balance(ACTIVE_MATERIAL, PARTICLE, exchanges=exchanges)._exchanged == 0
 
 
 def test_charge_balance_residual():
@@ -333,8 +279,6 @@ def test_charge_balance_boundary_conditions():
 
 
 def test_charge_balance_checks():
-    with pytest.raises(ValueError, match=r"current of phase .* is microscale"):
-        charge_balance(SEI)
     with pytest.raises(ValueError, match="boundary_potentials has keys"):
         charge_balance(boundary_potentials={"top": 0.0})
     with pytest.raises(ValueError, match="more than one condition"):

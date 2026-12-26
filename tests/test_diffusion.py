@@ -7,7 +7,8 @@ import pytest
 from pybamm_net.constitutive import SolvationMixture, bound_events, occupancy
 from pybamm_net.geometry import Domain
 from pybamm_net.species import Balance, Conservation
-from pybamm_net.species.sei2 import ELECTROLYTE
+
+ELECTROLYTE = "electrolyte"
 
 L = 1e-4  # [m]
 D = 1e-10  # [m2.s-1]

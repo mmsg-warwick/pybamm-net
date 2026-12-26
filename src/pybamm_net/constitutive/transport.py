@@ -10,7 +10,6 @@ Effective properties enter through ``efficiency``, the factor (or the tensor
 component) that a rule of :mod:`.effective` gives for the phase.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -241,83 +240,6 @@ class TwoCarrierTransport(_TwoCarrierFluxes):
         lambda >= 0, whatever the transference number.
         """
         return self.onsager.is_dissipative
-
-
-@dataclass(frozen=True)
-class MeasuredTwoCarrierTransport(_TwoCarrierFluxes):
-    """Two-carrier transport from measured property functions, as tabulated for
-    battery electrolytes and used by PyBaMM's models.
-
-    The fluxes are those of :class:`TwoCarrierTransport`, with the conductivity
-    sigma(c) given directly and the molar flux written as
-
-        N = -D(c) grad c + t i / F,
-
-    so that the measured diffusivity D already contains the thermodynamic
-    factor. The constraint of Eq. (10) is still built in: the part of the
-    current driven by the gradient of y follows from sigma, t and Gamma.
-
-    Parameters
-    ----------
-    mixing
-        Mixing function of the phase.
-    c_tot
-        Total site concentration [mol.m-3].
-    conductivity_function
-        Conductivity [S.m-1] as a function of concentration [mol.m-3].
-    diffusivity_function
-        Measured diffusivity [m2.s-1], thermodynamic factor included, as a
-        function of concentration [mol.m-3].
-    t_plus
-        Transference number of the lithium ion.
-    T
-        Temperature [K].
-    """
-
-    mixing: MixingFunction
-    c_tot: Any
-    conductivity_function: Callable
-    diffusivity_function: Callable
-    t_plus: Any
-    T: Any = 298.15
-
-    def conductivity(self, y, efficiency=1.0):
-        """sigma(c) [S.m-1]."""
-        return efficiency * self.conductivity_function(self.c_tot * y)
-
-    def gradient_coefficient(self, y, efficiency=1.0):
-        """Coefficient K = D(c) c_tot of -grad y in the molar flux
-        [mol.m-1.s-1]."""
-        return efficiency * self.diffusivity_function(self.c_tot * y) * self.c_tot
-
-
-@dataclass(frozen=True)
-class MeasuredDiffusion:
-    """Diffusion of intercalated lithium with a measured chemical diffusivity,
-
-        N = -c_max D(y) grad y,
-
-    in which D already contains the thermodynamic factor.
-
-    Parameters
-    ----------
-    c_max
-        Maximum concentration [mol.m-3].
-    diffusivity_function
-        Chemical diffusivity [m2.s-1] as a function of stoichiometry.
-    """
-
-    c_max: Any
-    diffusivity_function: Callable
-
-    def diffusivity(self, y):
-        """Chemical diffusivity D(y) [m2.s-1]."""
-        return self.diffusivity_function(y)
-
-    def gradient_coefficient(self, y):
-        """Coefficient K = c_max D(y) of -grad y in the molar flux
-        [mol.m-1.s-1]."""
-        return self.c_max * self.diffusivity(y)
 
 
 @dataclass(frozen=True)

@@ -193,24 +193,6 @@ def test_redlich_kister_trailing_zeros_change_nothing():
     np.testing.assert_allclose(padded.Gamma(y), short.Gamma(y), rtol=1e-14)
 
 
-def test_redlich_kister_from_parameters():
-    mix = RedlichKister.from_parameters("Positive", 3)
-    assert mix.n_terms == 3
-    values = pybamm.ParameterValues(
-        {
-            "Positive enthalpy parameter [-]": 2.0,
-            "Positive electrode omega [-]": 0.4,
-            "Positive electrode A1 [-]": 0.7,
-            "Positive electrode A2 [-]": -0.3,
-            "Positive electrode A3 [-]": 0.5,
-        }
-    )
-    exact = RedlichKister(A=[0.7, -0.3, 0.5], gamma=2.0, omega=0.4)
-    for method in ("f", "Gamma"):
-        symbol = values.process_symbol(getattr(mix, method)(pybamm.Scalar(0.3)))
-        assert symbol.evaluate() == pytest.approx(getattr(exact, method)(0.3))
-
-
 # from_ocp -----------------------------------------------------------------------
 
 

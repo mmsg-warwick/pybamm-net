@@ -16,8 +16,8 @@ from .definition import (
     Incompressible,
     LatticeDiffusion,
     LatticeGas,
+    MeasuredMixing,
     OneWay,
-    OpenCircuitPotential,
     Phase,
     PhaseLaws,
     Reaction,
@@ -30,11 +30,13 @@ from .definition import (
     VolumeConserving,
 )
 from .entry_point import EntryPoints
+from .prebuilt import FullCell, FullCellWithSEI, dfn_parameter_values
 from .representation import Bruggeman, PorousStack, SingleParticle
 
 __version__ = version("pybamm-net")
 
-#: Models registered under the ``models`` entry-point group.
+#: The prebuilt models, registered under the ``models`` entry-point group:
+#: functions that make them.
 models = EntryPoints("models")
 #: Parameter sets registered under the ``parameter_sets`` entry-point group.
 parameter_sets = EntryPoints("parameter_sets")
@@ -48,14 +50,16 @@ __all__ = [
     "Definition",
     "Electroneutral",
     "Equilibrium",
+    "FullCell",
+    "FullCellWithSEI",
     "Immobile",
     "IncompleteModelError",
     "Incompressible",
     "LatticeDiffusion",
     "LatticeGas",
+    "MeasuredMixing",
     "Model",
     "OneWay",
-    "OpenCircuitPotential",
     "Phase",
     "PhaseLaws",
     "PorousStack",
@@ -69,6 +73,7 @@ __all__ = [
     "TwoCarrierTransport",
     "VolumeConserving",
     "__version__",
+    "dfn_parameter_values",
     "models",
     "parameter_sets",
 ]

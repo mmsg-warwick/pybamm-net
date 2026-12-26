@@ -181,18 +181,30 @@ class LatticeGas(Mixing):
 
 
 @dataclass(frozen=True)
-class OpenCircuitPotential(Mixing):
-    """A guest on the sites of a host, with the free energy of mixing that its
-    open-circuit potential gives. The potential U of the phase against a fixed
-    reference, as a function of the fraction y of the sites that are filled,
-    is a measurement of the chemical potential of the guest:
+class MeasuredMixing(Mixing):
+    """A guest on the sites of a host, with the free energy of mixing that a
+    measurement gives: the open-circuit potential U of the phase against a
+    fixed reference, as a function of the fraction y of the sites that are
+    filled, which measures the chemical potential of the guest,
 
         f(y) = -F (U(y) - U(1/2)) / (R T).
 
     It is a free energy of mixing given as a curve, where the other laws give
     a formula, and it is used like them: in the driving forces of the
-    reactions and in the thermodynamic factor of the transport. The curve must
-    fall with y, which is the stability of the phase.
+    reactions and in the thermodynamic factor of the transport. Its parameter
+    is the curve, "... open-circuit potential [V]".
+
+    Two things are assumed, as for any guest on a lattice. The host has a
+    given number of sites, so the phase still needs its maximum concentration.
+    And the curve falls with y, which is the stability of the phase.
+
+    The curve gives the mixing alone. Its level, U(1/2), is not a property of
+    the phase: it depends on the reference that the potential was measured
+    against, and belongs in the Gibbs energies of the reactions of the guest.
+    For guest|phase >> ion|electrolyte + e-|phase, with the potential measured
+    against the metal of the guest in an electrolyte whose ion has the
+    logarithm of activity f_ref, that energy is F U(1/2) / (R T) - f_ref in
+    units of R T.
 
     Parameters
     ----------

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..geometry import Scale
-from .declarations import Phase
 
 SIDES = ("left", "right")
 
@@ -47,17 +46,17 @@ class Exchange:
 
 
 def homogenise(
-    phase: Phase, exchanges: tuple[Exchange, ...], *, charge: bool = False
+    scale: Scale, exchanges: tuple[Exchange, ...], phase: str = "the phase"
 ) -> tuple[Any, dict]:
-    """Apply the homogenisation rule to the exchanges of ``phase``.
+    """Apply the homogenisation rule to the exchanges of a phase whose flux
+    varies on ``scale``.
 
     Returns the volumetric source [mol.m-3.s-1] and the outward fluxes through
     the boundaries of the domain [mol.m-2.s-1], keyed by side. One of the two
-    is empty, according to the scale of the phase. With ``charge`` the
-    exchanges are current densities [A.m-2] and the scale is that of the
-    current of the phase.
+    is empty, according to the scale. The exchanges may as well be current
+    densities [A.m-2], and the scale that of the current. ``phase`` is the
+    name of the phase, for the messages.
     """
-    scale = phase.charge_scale if charge else phase.scale
     source = 0.0
     boundary_fluxes: dict[str, Any] = {}
     for exchange in exchanges:
@@ -68,8 +67,8 @@ def homogenise(
         else:
             if exchange.specific_area is None:
                 msg = (
-                    f"Phase {phase.name!r} is upscaled, so its exchanges need a "
-                    "specific area"
+                    f"The balance of {phase} is upscaled, so its exchanges need "
+                    "a specific area"
                 )
                 raise ValueError(msg)
             source = source - exchange.specific_area * exchange.outward_flux

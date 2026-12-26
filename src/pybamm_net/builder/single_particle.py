@@ -4,9 +4,8 @@ import pybamm
 
 from .. import constitutive
 from ..definition import Charge, Definition, LatticeDiffusion
-from ..geometry import Domain, Scale
+from ..geometry import Domain
 from ..species import Balance, Exchange
-from ..species.declarations import Phase as ReducedPhase
 from .parameters import Parameters, title
 from .physics import (
     initial_occupancy,
@@ -130,14 +129,9 @@ def build_single_particle(built) -> None:
             f"{Name} equilibrium potential [V]": at_surface.equilibrium_potential,
         }
 
-    # The balance of the species, with the reactions as its surface condition.
-    # The balance of the layers below is written for a phase with one mobile
-    # species and a scale, which is what this phase is in a sphere.
-    reduced = ReducedPhase(
-        particle.name, particle.species, mobile=species, scale=Scale.MICRO
-    )
+    # The balance of the species, with the reactions as its surface condition
     balance = Balance(
-        reduced,
+        particle.name,
         domain,
         y,
         diffusion.gradient_coefficient(y),

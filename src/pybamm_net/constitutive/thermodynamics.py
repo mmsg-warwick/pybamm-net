@@ -187,23 +187,6 @@ class RedlichKister(MixingFunction):
     def __post_init__(self):
         object.__setattr__(self, "A", tuple(self.A))
 
-    @classmethod
-    def from_parameters(cls, electrode: str, n_terms: int) -> "RedlichKister":
-        """Mixing function with ``n_terms`` coefficients as PyBaMM parameters.
-
-        ``electrode`` is "Negative" or "Positive". The names are those of the NET
-        parameter sets: "<electrode> electrode A<k> [-]" for k = 1..n_terms,
-        "<electrode> enthalpy parameter [-]" and "<electrode> electrode omega [-]".
-        """
-        return cls(
-            A=tuple(
-                pybamm.Parameter(f"{electrode} electrode A{k} [-]")
-                for k in range(1, n_terms + 1)
-            ),
-            gamma=pybamm.Parameter(f"{electrode} enthalpy parameter [-]"),
-            omega=pybamm.Parameter(f"{electrode} electrode omega [-]"),
-        )
-
     @property
     def n_terms(self) -> int:
         """Number of Redlich-Kister terms."""

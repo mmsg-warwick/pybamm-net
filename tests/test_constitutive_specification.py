@@ -84,8 +84,8 @@ def test_laws_name_their_species():
     assert net.Incompressible().species == ()
 
 
-def test_open_circuit_potential_is_a_law_of_mixing():
-    law = net.OpenCircuitPotential(LI, LATTICE)
+def test_measured_mixing_is_a_law_of_mixing():
+    law = net.MeasuredMixing(LI, LATTICE)
     assert law.slot == "mixing"
     assert law.compositions == (LI,)
     assert law.filler == LATTICE
@@ -95,7 +95,7 @@ def test_open_circuit_potential_is_a_law_of_mixing():
     )
     resolved = laws.of_phase(GRAPHITE)
     assert resolved.unknowns.compositions == (LI,)
-    assert "mixing: OpenCircuitPotential(guest=Li, host=lattice)" in str(resolved)
+    assert "mixing: MeasuredMixing(guest=Li, host=lattice)" in str(resolved)
 
 
 def test_laws_fill_slots():

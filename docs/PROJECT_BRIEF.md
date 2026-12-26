@@ -8,13 +8,16 @@ Build a standalone Python library on PyBaMM in which battery models are assemble
 
 The long-run aim is for non-equilibrium-thermodynamics (NET) models to replace the DFN family, with this library as the place they are built.
 
-## Route (decided Dec 10, 2026)
+## Route (decided Dec 26, 2026; replaces the route of Dec 10, 2026)
 
-There are two codes, with different jobs.
+There are two codes, and they are now independent.
 
-- **The paper code**, `full_system_sei` (in `docs/refs/full_system_sei`), is a working, monolithic PyBaMM model of the full system with the growing SEI, with its tests and the scripts for the paper's figures. It is the source of truth for the paper *A Homogenised Model for SEI Growth in Porous Electrodes: the Full System for Spherical Particles, its Parameters, and its Implementation in PyBaMM* and is developed in its own repository. Nothing in the paper waits on this library.
-- **This library** is built against it. `full_system_sei` is its specification and its test reference: first with the layer removed, then piece by piece with the SEI.
-- **The swap.** When the library reproduces the paper's three figures (DFN limit, lithium conservation, reduced model B) to a stated tolerance, the model in the paper repository becomes a thin wrapper that installs a pinned version of the library.
+- **The paper code**, `full_system_sei` (in `docs/refs/full_system_sei`), is a working, monolithic PyBaMM model of the full system with the growing SEI, with its tests and the scripts for the paper's figures. It is the source of truth for the paper *A Homogenised Model for SEI Growth in Porous Electrodes: the Full System for Spherical Particles, its Parameters, and its Implementation in PyBaMM* and is developed in its own repository. The paper keeps its own code, including the reduced model B.
+- **This library** was built against it up to the tag `v0.1.0`, which reproduces the three figures of the paper (tolerances under step 12) and is the record of that. Since step 14f the paper code is no longer the specification or the test reference of the library, and the library does not support the figures of the paper: the cell of the paper has measured transport properties, which the library does not take (step 14e, part 1), and model B is not a model of this library.
+- **No swap.** The paper repository does not install the library (step 13 is cancelled).
+- **What the library is checked against now:** conservation; PyBaMM's DFN, through the parameters of the DFN that is the same model (`dfn_parameter_values`); and solutions of `v0.1.0` stored in `tests/data/reference.npz`. `docs/refs` stays as reading material for equations, ideas and numerics.
+
+The route of Dec 10, 2026, for the record: the library was to be built against `full_system_sei` as its specification, and when it reproduced the paper's three figures the paper repository was to become a thin wrapper over a pinned version of the library. The steps below up to 14e were made on that route, and are left as written.
 
 ## Source material and audit findings
 
@@ -77,6 +80,8 @@ There are two codes, with different jobs.
 5. **Assembly.** Electrode and separator submodels, cell boundary conditions, operating mode (current, voltage, power), PyBaMM `BaseModel` subclass, entry points for `models` and `parameter_sets`.
 
 Dependency runs strictly downward: assembly knows reactions, reactions know constitutive and species, nothing below knows the model above.
+
+**Since step 14f** the fifth layer is the new API, and the four below it are internals that no user imports: `definition` and `representation` (the formulation, without PyBaMM), `builder` (the PyBaMM model, from a definition and a representation), and `prebuilt` (cells and their parameters, written with the API a user has). They sit on what is left of layers 1 to 4: `geometry`, `species` (the balances and their homogenisation), `constitutive` (mixing functions, transport closures, effective rules) and `reactions` (kinetics). The order, enforced by a test: definition, geometry, species, constitutive, reactions, parameters, builder, prebuilt.
 
 ## API design (decided Dec 16, 2026)
 
@@ -247,7 +252,7 @@ formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + elec
 representation = net.PorousStack(..., shells={layer: negative_particle})
 ```
 
-**Prebuilt models** (`FullCell`, `FullCellWithSEI`) become functions that return such a definition with a default representation and parameter set.
+**Prebuilt models** are thin classes, `net.FullCell()` and `net.FullCellWithSEI()` (decided Dec 26, 2026, for PyBaMM's convention; first written as functions): subclasses of `net.Model` whose only content is the data they pass to it, so there is one kind of model and a cell is changed through its data, not by overriding methods. Each is a model made with this API, with a default representation and parameter set (`model.default_parameter_values`). Done in step 14f.
 
 **Open points.**
 
@@ -256,9 +261,9 @@ representation = net.PorousStack(..., shells={layer: negative_particle})
 - Shortcuts for declaring species and for common sets of laws: later.
 - **The extent of a region** is derived since step 14e, by the build: the thickness of a shell is an unknown, with the rate that the reactions on its outer face and the molar volumes give it (see "Which species carry volume"). A printed definition still lists only the composition and the potential among the unknowns of the SEI, because the thickness belongs to a region and a definition does not know its shape; whether the definition should say that a region changes size is open.
 - **The charge of the lattice: checked** against SEI 2, Table 1 (Dec 19, 2026). The active material is "lattice, e⁻, intercalated Li" with the "lattice charge balanced by electrons", and the mobile species has z = 0. So lithium is neutral, and the lattice carries the charge that the electrons balance. The table gives no number for it: +1 per electron is the convention of the target scripts, and nothing numerical depends on it. The count needs a charged lattice: with a neutral one, electroneutrality would leave the electrons nothing to balance, and the specification refuses the phase. The same table calls the solid of the SEI a "product lattice", and Section 2.3 says that "both solid phases carry immobile lattices", which is what `Immobile(lattice)` and `Immobile(product)` state.
-- Laws from measurements (an open-circuit potential in place of a mixing function, a measured diffusivity or conductivity) have no declaration yet: with the build, where they are needed.
+- Laws from measurements: settled in steps 14e and 14f. An open-circuit potential is a law of mixing, `MeasuredMixing`; there are no measured transport laws.
 - Interfaces between a neutral and a non-neutral phase, and between phases with different mechanics: not designed.
-- Whether PR #1 (phase separation) is merged before the redesign or ported after it.
+- PR #1 (phase separation): to be ported to the new API, now that the old one is gone.
 
 **What this replaces above.**
 
@@ -302,9 +307,9 @@ None of these is implemented in phase 1, but each needs a defined slot:
 - **Unit tests:** mixing functions and Γ against closed forms (including Γ\_e = 1 + 2κy/(1−2y)); Eq. 10 constraint holds for any parameter set; tortuosity rules return the right shapes. *Done.*
 - **Conservation:** total lithium conserved to solver tolerance with and without current. *Done for the SEI-free cell.* With the SEI the inventory also counts the mobile lithium in the layer and the lithium bound in the product, as in `full_system_sei`.
 - **Equilibrium:** initial potentials from the equilibrium chain give zero current at rest; a long rest keeps voltage flat. *Done for the SEI-free cell.*
-- **Against `full_system_sei` with the layer removed:** the SEI-free cell, given the same cell and the same property functions, matches `full_system_sei` run with its layer removed by its parameters (the setting of its own DFN-limit test). This is the main check of the SEI-free cell.
-- **Dilute limit:** the same run matches PyBaMM's DFN after the potential-convention translation, to the tolerance `full_system_sei` reaches (1e-4 V on a 1C discharge).
-- **Against `full_system_sei` with the SEI:** each piece of the SEI is checked against its output as it is added, and at the end the three figures of the paper are reproduced. *Done; tolerances under step 12.*
+- **Against PyBaMM's DFN** (since step 14f): `dfn_parameter_values(model)` gives the parameters of the DFN that is the same model as a cell, and the two are compared on a discharge. This replaces the checks against `full_system_sei` with its layer removed and the dilute limit.
+- **Against `v0.1.0`** (since step 14f): the prebuilt cells are compared with solutions of the old API stored in `tests/data/reference.npz`. For the cell with the SEI this is the only check left against another implementation, and it is not independent: `v0.1.0` was itself checked against `full_system_sei`, on another parameter set.
+- **Against `full_system_sei`:** done up to `v0.1.0` (steps 9 to 12), and removed in step 14f with the support for the figures of the paper.
 - **Half cell:** recovered as a subcase and compared with the full cell for matching electrode behaviour.
 - **NET regression (deferred):** 1C discharge plus 2 h rest with the fitted LG M50 set from the NET repo, compared with `examples/LGM50_cell02.csv`. The fitted diffusivities came from the wrong Γ (finding 6), so this needs a refit before it can be a test.
 
@@ -312,10 +317,10 @@ None of these is implemented in phase 1, but each needs a defined slot:
 
 Parametrisation is out of scope now but will be done on this library. So:
 
-- **The NET parameter names are the names of this library** (decided Dec 10, 2026): they describe the model more accurately than the DFN names. `full_system_sei` uses other names and PyBaMM's measured property functions; the translation between the two is written once, at the boundary, and is what the comparison tests use.
+- **The NET parameter names are the names of this library** (decided Dec 10, 2026): they describe the model more accurately than the DFN names. `full_system_sei` uses other names and PyBaMM's measured property functions. Since step 14f the library has no translation from them: the parameters of the DFN are derived from those of the theory (`dfn_parameter_values`), not the other way round.
 - Fitted NET parameter sets load through the `parameter_sets` entry point (names preserved, sign wrapper if needed).
 - Every constitutive input is a plain PyBaMM parameter or function parameter, so a PSO or gradient fit can vary it without touching model code.
-- Measured property functions must be usable as they are: a conductivity σ(c), a salt diffusivity that already contains Γ_e, a particle diffusivity D(c) and an open-circuit potential (through `from_ocp`).
+- Measured property functions (changed Dec 22 and Dec 26, 2026): only an open-circuit potential is taken as it is, through `MeasuredMixing`. A measured conductivity or diffusivity is not: the parameters of the theory are fitted to the data, or worked out from it by the user outside the library.
 - Model construction is cheap and deterministic so it can be called repeatedly inside a fitting loop.
 - Reference workflow to keep working: fit D\_n, D\_p, j0\_n, j0\_p to a 1C discharge plus 2 h rest (`examples/mwe_fit_parameters.ipynb`).
 
@@ -379,7 +384,7 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
 
 **Next steps**, in order, stopping for review after each:
 
-13. The swap, in the paper repository (this repository never edits `docs/refs`): its model, parameter set and `reduced` module become thin wrappers over a pinned version of this library (`FullCellWithSEI`, `from_full_system_sei`, `GrowthLimitedSEI`), and its figure 1 is made on the mesh and with the tolerance above. Needs a tagged release of the library first.
+13. **Cancelled (Dec 26, 2026; see the route).** The swap, in the paper repository (this repository never edits `docs/refs`): its model, parameter set and `reduced` module become thin wrappers over a pinned version of this library (`FullCellWithSEI`, `from_full_system_sei`, `GrowthLimitedSEI`), and its figure 1 is made on the mesh and with the tolerance above. Needs a tagged release of the library first.
 
 14. The redesign of the API, to the section "API design" above, on branch `api-redesign`. The state before it is tagged `v0.1.0`, for comparison and for the swap. The old API stays alongside the new one until step 14f, and the tests against `full_system_sei` are not touched. Steps, each stopping for review:
 
@@ -435,7 +440,17 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **Translation of the old parameter set**, in the tests and the notebook until 14f: each reaction has its own Gibbs energy, where the old cell took that of intercalation at the inner face from two others; three of the four reactions of the layer are written the other way round, so their energies change sign, and electron transfer is written as it was.
         - **Not built yet, and said so:** a shell whose phase is not a mixed conductor on a lattice (`TwoCarrierTransport` without a medium, an immobile species that carries the volume); a product made on the inner face; a reaction that uses up the lattice of a particle; a reaction at equilibrium anywhere else, or one that makes a species with a balance; several products in one shell have their growth summed but no account of the composition of the layer.
         - **Internals.** The build still writes the balances with the `Balance`, `ChargeBalance` and `Shell` of the layers below, and no longer uses `Deposit`. That seam goes in 14f.
-    - **14f. Removal.** Prebuilt models become functions over the new API; the old user-facing classes go; notebooks and `docs/API_SUMMARY.md` are rewritten.
+    - **14f. Removal** (done, Dec 26, 2026). The old API is gone, and with it the support for the figures of the paper.
+        - **Decided: the figures of the paper are dropped.** They needed three things that do not fit the structure: conversions of measured transport properties, the parameter set of Chen et al. (2020), and model B written by hand. The paper keeps its own code and implements model B there. Results like the paper's can still be had by working out the parameters of the theory from the measurements outside the library (the conversion is algebra: D0 = D / (y (1 − y) Γ), λ = σ / (F c)), since a coefficient may be a function of the composition.
+        - **Removed:** the old classes `FullCell`, `FullCellWithSEI` and `GrowthLimitedSEI` (package `assembly`; the first two names are taken again by the prebuilt cells below); the old declarations of species and reactions; `MeasuredDiffusion`, `MeasuredTwoCarrierTransport` and the conversions (`constitutive/measured.py`); the sets `Chen2020_NET` and `Chen2020_NET_SEI` and the translation from PyBaMM's names; the tests against `full_system_sei` and of the figures, with their stored data; the notebooks of the old API, of the figures and of the conversions.
+        - **`MeasuredMixing(guest, host)`** (decided) is the new name of `OpenCircuitPotential`, and stays: it is thermodynamically consistent. The name says what the curve gives, the mixing part of the free energy, f(y) = −F (U(y) − U(½)) / (RT). The level U(½) belongs to the reaction: Δg = F U(½) / (RT) − f_ref for guest|phase >> ion|electrolyte + e⁻|phase, with f_ref the mixing function of the electrolyte at the composition the curve was measured in. The parameter keeps PyBaMM's term, "<Phase> open-circuit potential [V]". The law assumes a host whose sites the guest fills, and a curve that falls with occupancy.
+        - **Prebuilt cells:** the thin classes `net.FullCell()` and `net.FullCellWithSEI()` (`pybamm_net.prebuilt`), written with the API a user has, and registered as the models `FullCell` and `FullCellWithSEI`. Each carries its parameters as `model.default_parameter_values`.
+        - **Parameter sets**, under the names the build generates: `LGM50_NET` (the fitted set of the NET repository, with the Gibbs energies in the anodic direction) and `LGM50_NET_SEI` (the same cell with a 5 nm layer; the Gibbs energies of its four reactions are worked out so that the cell starts at rest, with a formation affinity of 6 RT). The second is illustrative, not fitted.
+        - **`net.dfn_parameter_values(model)`** gives the parameters of the Doyle-Fuller-Newman model that is the same model as a cell without a shell, under PyBaMM's names: σ_e = F λ c; D_e = D Γ_e; thermodynamic factor Γ_e c / c_tot; the same t₊; D_s = D0 y (1 − y) Γ; U(y) = (RT/F)(Δg + f_e(y_ref) − f(y)); the exchange-current density of the kinetics. It refuses a cell with a shell, kinetics other than Butler-Volmer, and a charge-transfer coefficient other than ½. The potential of the DFN is φ + (RT/F)(f_e(y) − f_e(y_ref)).
+        - **Checks.** (1) Against PyBaMM's DFN with those parameters, the first 720 s of a 1C discharge: the voltages differ by 0.63, 0.31 and 0.16 mV with 20, 40 and 80 cells in each electrode. The gap is the mesh (the mean of the conductivity between cells, as in step 9) and halves with it. (2) Against `v0.1.0`, stored in `tests/data/reference.npz` on the LGM50 sets: the cell is identical to the last bit; the cell with the SEI agrees to 1.2e-8 in relative terms (7.6e-7 for the current of formation) on a discharge, and on a month at rest, in which the layer grows from 5.0 to 39.7 nm. (3) A month of daily cycles with the SEI conserves lithium to 2.2e-9 (slow test).
+        - **What is lost.** No test compares the model of the SEI with an independent implementation any more. Check (2) stands in for it, and holds only as long as the equations are not meant to change; `tests/data/generate_reference.py` needs `v0.1.0` to run.
+        - **Internals.** The seam is gone: `Balance` and `ChargeBalance` are named by a phase and take their scale from the domain, and the build no longer makes phases of the old kind.
+        - **Notebooks**, renumbered: 01 quick start, 02 declaring a model, 03 the laws of a model, 04 building a particle, 05 building a cell, 06 a layer that grows, 07 a cell and the DFN (with `MeasuredMixing`).
 
 Read, do not copy, the reference code when stuck.
 

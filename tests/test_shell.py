@@ -12,7 +12,8 @@ from pybamm_net.constitutive import (
 from pybamm_net.constitutive.thermodynamics import F
 from pybamm_net.geometry import Domain, Shell
 from pybamm_net.species import Balance, ChargeBalance, Conservation, Exchange
-from pybamm_net.species.sei2 import ELECTROLYTE, SEI
+
+SEI = "SEI"
 
 ZETA = 2e-8  # particle radius [m]: small, so that the curvature matters
 L_0 = 1e-8  # thickness [m]
@@ -355,11 +356,9 @@ def test_current_in_a_shell_falls_as_one_over_r_squared():
     )
 
 
-def test_balances_on_a_shell_check_their_scale():
+def test_density_on_a_shell_needs_a_specific_area():
     domain = Shell.coordinate_domain("layer", "xi")
     shell = Shell(domain, ZETA, L_0)
-    with pytest.raises(ValueError, match="macroscale but"):
-        Balance(ELECTROLYTE, shell, domain.variable("y"), K, C_TOT)
     balance = Balance(SEI, shell, domain.variable("y"), K, C_TOT)
     with pytest.raises(ValueError, match="needs a specific_area"):
         _ = balance.density

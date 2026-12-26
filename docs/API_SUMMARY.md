@@ -1,224 +1,230 @@
 # How models are built in pybamm-net: API summary
 
-Written Dec 11, 2026, for review of the API before it is built on further. It
-describes branch `package-skeleton-and-thermodynamics`, so it does not include
-the phase-separating additions of PR #1 (listed at the end). Both examples
-were run when this was written.
+Rewritten Dec 26, 2026, after the redesign of the API (step 14 of the brief).
+The examples were run when this was written.
 
 ## The idea
 
-A model is built in five steps, one per layer. Each step only produces PyBaMM
-expressions.
+What is not arguable is built in. What is arguable is specified. Everything
+is built consistently from there.
 
-| Step | Layer | You write | You get |
-| --- | --- | --- | --- |
-| 1. Declare | `species`, `reactions` | `Species`, `Phase`, `Reaction` | data, no equations |
-| 2. Place | `geometry`, `constitutive` | `Domain`, `occupancy(...)` | unknowns on domains |
-| 3. Close | `constitutive`, `reactions` | a mixing function, a transport closure, kinetics | coefficients, potentials, current densities |
-| 4. Balance | `species` | `Balance`, `ChargeBalance`, `Exchange`, collected in `Conservation` | `rhs`, `algebraic`, `boundary_conditions` |
-| 5. Assemble | `assembly`, or by hand | a `pybamm.BaseModel` | a model PyBaMM can solve |
+A model is made in six steps:
 
-One rule replaces separate micro and macro models: an `Exchange` through an
-interface becomes a boundary condition if the phase is microscale, and a
-volumetric source if it is macroscale.
+| Step | You write | What it says |
+| --- | --- | --- |
+| 1. Geometry | `Region` | where things are, with no shape yet |
+| 2. Species | `Species`, `Phase` | what is in each region; each species has a balance |
+| 3. Couplings | `Reaction` | what turns into what, as an equation |
+| 4. Constitutive | `PhaseLaws`, `ReactionLaws`, `Constitutive` | the laws that are arguable, by slot |
+| 5. Parameters | `pybamm.ParameterValues` | values, under names that the model generates |
+| 6. Model | `Model`, with a representation | a PyBaMM model, built when it is made |
 
-## Example 1: one particle, built by hand
+Steps 1 to 4 are the definition of a model. It is data, and does not use
+PyBaMM. The representation says what shape the regions have (`SingleParticle`,
+`PorousStack`), and `Model` writes the equations for it: the balances, their
+boundary conditions, the initial conditions, the events and the output
+variables.
 
-A particle that exchanges lithium with an electrolyte of fixed composition and
-potential, through an intercalation reaction.
+## Basic use: the prebuilt cells
 
 ```python
 import pybamm
+import pybamm_net as net
 
-from pybamm_net.constitutive import LatticeDiffusion, LatticeGas, bound_events, occupancy
-from pybamm_net.geometry import Domain, Scale
-from pybamm_net.reactions import Reaction, butler_volmer
-from pybamm_net.species import Balance, Conservation, Exchange, Phase, Species
+model = net.FullCell()  # or net.FullCellWithSEI()
+solution = pybamm.Simulation(model).solve([0, 600])
 
-# 1. Declare: species, phases, a reaction
-li, electron, lattice = Species("Li"), Species("e-", charge=-1), Species("lattice")
-li_ion, anion, solvent = Species("Li+", charge=1), Species("anion", charge=-1), Species("solvent")
-solid = Phase("solid", (lattice, electron, li), mobile=li, scale=Scale.MICRO)
-liquid = Phase("liquid", (solvent, li_ion, anion), mobile=li_ion, neutralised_by=(anion,))
-intercalation = Reaction.from_sides(
-    "intercalation",
-    left=[(li_ion, liquid), (electron, solid)],
-    right=[(li, solid)],
-    current=(solid, liquid),  # j is positive from solid to liquid
+experiment = pybamm.Experiment(["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"])
+values = model.default_parameter_values
+values["Electrolyte reference diffusivity [m2.s-1]"] = 0.5e-10
+solution = pybamm.Simulation(model, parameter_values=values, experiment=experiment).solve()
+```
+
+- `net.FullCell()`: graphite, NMC and electrolyte, with one intercalation
+  reaction in each electrode. Default parameters: `LGM50_NET`.
+- `net.FullCellWithSEI()`: the same with a growing layer on the negative
+  particles. Default parameters: `LGM50_NET_SEI`.
+- `net.models` and `net.parameter_sets` list them, by entry point.
+- `print(model)` shows what a model is made of; `model.describe_parameters()`
+  lists its parameters with what each one is.
+- `net.dfn_parameter_values(model)`: the parameters with which PyBaMM's DFN
+  is a cell without a layer.
+
+## Advanced use: a model from its blocks
+
+The cell without an SEI, in full:
+
+```python
+import pybamm_net as net
+
+# 1. Geometry
+negative_particle = net.Region("negative particle")
+positive_particle = net.Region("positive particle")
+pores = net.Region("pores")
+
+# 2. Species, and the phase they make in each region
+lattice = net.Species("lattice", charge=1)
+Li = net.Species("Li")
+e = net.Species("e-", charge=-1)
+solvent = net.Species("solvent")
+Li_ion = net.Species("Li+", charge=1)
+anion = net.Species("anion", charge=-1)
+
+graphite = net.Phase("graphite", negative_particle, [lattice, Li, e])
+nmc = net.Phase("NMC", positive_particle, [lattice, Li, e])
+electrolyte = net.Phase("electrolyte", pores, [solvent, Li_ion, anion])
+
+# 3. Couplings
+negative = net.Reaction(
+    "negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e]
 )
+positive = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e])
 
-# 2. Place: a domain and the unknown on it
-particle = Domain.particle("negative particle", "r_n")
-mixing = LatticeGas(beta=1.5)
-y = occupancy("y", mixing, particle)  # bounded by the domain of the mixing function
 
-# 3. Close: thermodynamics, transport and kinetics give expressions
-T, c_max = 298.15, 3e4
-diffusion = LatticeDiffusion(mixing, c_max, D0=1e-14)
-U = intercalation.equilibrium_potential(
-    delta_g=-5.0, f={"solid": mixing.f(pybamm.surf(y)), "liquid": 0.0}, T=T
-)
-eta = intercalation.overpotential({"solid": 0.15, "liquid": 0.0}, U)
-j = butler_volmer(2.0, eta, T)  # anodic-positive [A.m-2]
-
-# 4. Balance: generated; the exchange becomes the surface condition
-conservation = Conservation()
-balance = conservation.add(
-    Balance(
-        solid,
-        particle,
-        y,
-        diffusion.gradient_coefficient(y),
-        site_concentration=c_max,
-        exchanges=[Exchange(intercalation.outward_flux(solid, j))],
+# 4. Constitutive laws, by slot
+def active_material(terms):
+    return net.PhaseLaws(
+        mixing=net.RedlichKister(Li, lattice, terms=terms),
+        transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
     )
+
+
+laws = net.Constitutive(
+    {
+        graphite: active_material(13),
+        nmc: active_material(9),
+        electrolyte: net.PhaseLaws(
+            mixing=net.SolvationMixture(solvent, Li_ion, anion),
+            transport=net.TwoCarrierTransport(Li_ion, anion, medium=solvent),
+        ),
+    },
+    defaults=net.Defaults(
+        mechanics=net.Incompressible(),
+        charge=net.Electroneutral(),
+        kinetics=net.ButlerVolmer(),
+        volume=net.VolumeConserving(),
+    ),
 )
 
-# 5. Assemble a PyBaMM model
-model = pybamm.BaseModel()
-model.rhs = conservation.rhs
-model.boundary_conditions = conservation.boundary_conditions
-model.initial_conditions = {y: pybamm.Scalar(0.8)}
-model.events = bound_events("y", y, mixing)
-model.variables = {"y": y, "Mean y": balance.density / c_max, "j [A.m-2]": j}
-
-# From here on it is ordinary PyBaMM
-geometry = pybamm.Geometry(particle.geometry(0, 5e-6))
-mesh = pybamm.Mesh(
-    geometry,
-    {particle.name: pybamm.Uniform1DSubMesh},
-    {particle.spatial_variable: 20},
+# 6. The model, for a representation of its geometry
+model = net.Model(
+    phases=[graphite, nmc, electrolyte],
+    reactions=[negative, positive],
+    constitutive=laws,
+    representation=net.PorousStack(
+        layers=["negative electrode", "separator", "positive electrode"],
+        pores=pores,
+        spheres={
+            negative_particle: "negative electrode",
+            positive_particle: "positive electrode",
+        },
+        uniform_in_particle=[e],
+    ),
+    terminals=(graphite[e], nmc[e]),
 )
-pybamm.Discretisation(mesh, {particle.name: pybamm.FiniteVolume()}).process_model(model)
-solution = pybamm.IDAKLUSolver().solve(model, [0, 3600])
+
+# 5. Parameters: the names are those that the model generated
+values = net.parameter_sets["LGM50_NET"]()
 ```
 
-Over the hour the mean filling goes from 0.8 to 0.38, and the current density
-from 9.1 A/m² to 0.008 A/m²: the reaction comes to rest.
+The SEI is an addition to this script: a region, a phase, four reactions in
+place of negative intercalation, their laws, and `shells={layer:
+negative_particle}` in the representation. See
+`src/pybamm_net/prebuilt/cells.py`, which is both cells written this way.
 
-## Example 2: the ready-made cells
+## The blocks
 
-```python
-import pybamm
-import pybamm_net
-from pybamm_net.assembly import FullCell
+**Declarations** (`pybamm_net.definition`)
 
-values = pybamm.ParameterValues(pybamm_net.parameter_sets["Chen2020_NET"]())
-experiment = pybamm.Experiment(["Discharge at 1C for 10 minutes", "Rest for 5 minutes"])
-solution = pybamm.Simulation(
-    FullCell(properties="measured"), parameter_values=values, experiment=experiment
-).solve()
-```
+- `Region(name)`.
+- `Species(name, charge=0)`.
+- `Phase(name, region, species)`. `phase[species]` is a species of a phase,
+  for reactions and terminals.
+- `Reaction(name, equation)`, with the equation written with `>>`, `+` and
+  integer multiples. `reaction.charge_into(phase)` is the charge that it puts
+  into a phase each time it runs forwards. The direction of writing sets the
+  sign of its rate, of its Gibbs energy and of its equilibrium potential, and
+  nothing else.
 
-`FullCell` does steps 1 to 5 internally, with the same pieces. Its options:
+**Laws of a phase** (`PhaseLaws`), by slot
 
-- `properties`: "specific" or "measured", for the whole cell or per component
-  ("negative", "positive", "electrolyte").
-- `mixing`: mixing functions per component.
-- `electrolyte_efficiency`, `solid_efficiency`: effective-property rules per
-  region.
-- `kinetics`: "arcsinh" (the current density is an algebraic unknown) or
-  "explicit".
-- `sei`: a growing SEI on the negative particles. `FullCellWithSEI` is the
-  same with measured properties by default.
+| Slot | Laws | What it fixes |
+| --- | --- | --- |
+| `mixing` | `LatticeGas`, `RedlichKister`, `SolvationMixture`, `MeasuredMixing` | the free energy of mixing, and which species carry volume |
+| `mechanics` | `Incompressible` | the species that fills the rest |
+| `charge` | `Electroneutral` | the species that balances the charge |
+| `transport` | `LatticeDiffusion`, `TwoCarrierTransport`, `Conduction`, `Immobile` | the flux of every species |
 
-Parameter sets: `LGM50_NET` (specific properties, the default of `FullCell`),
-`Chen2020_NET` (measured), `Chen2020_NET_SEI` (the default of
-`FullCellWithSEI`).
+**Laws of a reaction** (`ReactionLaws`), by slot
 
-## The pieces, by layer
+| Slot | Laws |
+| --- | --- |
+| `kinetics` | `ButlerVolmer`, `OneWay(law, direction)`, `Equilibrium` |
+| `volume` | `VolumeConserving` |
 
-**geometry**
+`Constitutive(laws, defaults=Defaults(...))` holds them. A definition is
+checked when it is made: every species must be accounted for, by a balance or
+by a law that fixes it, and `IncompleteModelError` says which one is not.
 
-- `Domain(name, coordinate)`, `Domain.particle(..., parent=)`,
-  `Domain.union(...)`.
-- `domain.variable(name)`, `domain.piecewise(...)`,
-  `domain.geometry(lower, upper)`, `domain.spatial_variable`.
-- `Shell`: a growing layer on a particle, on a fixed coordinate.
-- `sphere_specific_area(volume_fraction, radius)`.
+**Representations** (`pybamm_net.representation`)
 
-**species**
+- `SingleParticle(sphere, reservoir)`: one particle in a reservoir that keeps
+  its composition, at a given potential.
+- `PorousStack(layers, pores, spheres, shells, uniform_in_particle,
+  effective)`: porous layers between two collectors, with spherical particles
+  and, optionally, a shell on them that grows. `Bruggeman` is the rule for
+  effective properties.
 
-- `Species(name, charge)`.
-- `Phase(name, species, mobile, neutralised_by, scale, charge_scale)`: one
-  occupancy per phase, that of its mobile species.
-- `Balance(phase, domain, occupancy, gradient_coefficient, site_concentration,
-  volume_fraction, exchanges, boundary_fluxes, source, drift, ...)`: gives
-  `rhs`, `boundary_conditions`, `flux`, `density`, `amount`.
-- `ChargeBalance(phase, domain, potential, conductivity, exchanges,
-  boundary_currents, boundary_potentials, drift, ...)`: gives `algebraic`,
-  `boundary_conditions`, `current`.
-- `Exchange(outward_flux, specific_area, side)`.
-- `Deposit`: the immobile species a growing layer is made of.
-- `Conservation`: collects them; gives `rhs`, `algebraic`,
-  `boundary_conditions` and `total(*phases)`, the lithium inventory.
-- Ready declarations in `species.sei2`: `ACTIVE_MATERIAL`, `ELECTROLYTE`,
-  `SEI`.
+**Model** (`pybamm_net.Model`)
 
-**constitutive**
+- `Model(phases, reactions, constitutive, representation, terminals=None,
+  name=None, default_parameter_values=None)`. It is a
+  `pybamm.lithium_ion.BaseModel`.
+- `model.definition`, `model.representation`, `model.placements` (where each
+  reaction takes place, deduced from the geometry),
+  `model.parameter_descriptions`, `model.describe_parameters()`.
+- `Definition(phases, reactions, constitutive, terminals)` makes a definition
+  without building it, and `Model.from_definition(definition, representation)`
+  builds one for several representations.
 
-- Mixing functions, each with `f(y)` and `Gamma(y)`: `LatticeGas`,
-  `SolvationMixture`, `RedlichKister`, and `from_ocp(U, T)` for a measured
-  open-circuit potential.
-- Transport closures: `LatticeDiffusion`, `MeasuredDiffusion` (particles);
-  `TwoCarrierTransport`, `MeasuredTwoCarrierTransport` (electrolyte and SEI),
-  with `gradient_coefficient`, `conductivity`, `current`, `drift`,
-  `diffusion_current`.
-- Effective-property rules: `bruggeman`, `tortuosity_factor`, `tensor`.
-- Unknowns and events: `occupancy`, `bound_events`, `closure_event`.
+## Conventions that matter when giving parameters
 
-**reactions**
+- A reaction parameter is for the equation as written. Turning the equation
+  round changes the sign of its Gibbs energy and swaps its charge-transfer
+  coefficients. The description of each parameter states the equation.
+- For a reaction that puts the charge q > 0 into phase b and takes it from
+  phase a, the overpotential is (phi_a - phi_b) - U, with
+  U = (R T / (q F)) (delta_g + sum of nu ln a).
+- Potentials are electrostatic. The potential of the electrolyte against
+  lithium, as in the DFN, is phi + (R T / F) (f(y) - f(y_ref)).
+- A coefficient of a law (a diffusivity, a mobility, an exchange-current
+  density) may be a number or a function of the composition.
+- The laws take mobilities, not measured diffusivities or conductivities:
+  those contain a thermodynamic factor that the free energy already fixes.
+  `MeasuredMixing` is the one law that reads a measurement, an open-circuit
+  potential, because that curve is the free energy itself.
 
-- `Reaction(name, stoichiometry, current)` or `Reaction.from_sides(...)`, with
-  `equilibrium_potential`, `overpotential`, `potential_across`,
-  `outward_flux`, `outward_current`, `rate`, `production`.
-- `log_activities(phase, mixing, y)`, `gibbs_energy_from_ocp`.
-- Kinetics: `butler_volmer`, `overpotential` (the arcsinh form),
-  `cathodic_gate`.
-- Ready reactions in `reactions.sei2`: `INTERCALATION` and the four of the
-  SEI.
+## What is underneath
 
-**assembly**
+The builder writes the equations with internal layers, which depend downward
+only and are not part of the API: `geometry` (domains, the growing shell),
+`species` (the structure of a balance, the homogenisation rule),
+`constitutive` (the functions behind each law, effective properties, bounded
+unknowns and events) and `reactions` (kinetics).
 
-- `FullCell`, `FullCellWithSEI`, `GrowthLimitedSEI` (reduced model B).
+## Not built yet
 
-## Places where the API is awkward
+A model says so when it meets one of these:
 
-Observations from using it, as candidates for change.
+- a reaction among three phases, or within one (plating, gas generation);
+- two phases that meet in more than one place;
+- a shell that is not a mixed conductor on a lattice, or more than one
+  product;
+- a reaction that does not conserve volume, which makes the electrolyte flow;
+- a potential that varies within a particle;
+- `solve_for=`, the choice of the variables that are solved for.
 
-1. **Phases are linked to their physics by name strings.**
-   `equilibrium_potential` and `overpotential` take dicts keyed by
-   `phase.name`. A phase does not carry its mixing function, its unknown or
-   its potential, so every call site rebuilds those dicts.
-2. **`Balance` takes a raw coefficient, not a closure.** You call
-   `closure.gradient_coefficient(y)` yourself, and for the electrolyte also
-   pass `drift=closure.drift(i_e)` separately. Nothing checks that the
-   coefficient, the drift and the charge balance come from the same closure.
-3. **Step 5 is all manual.** Initial conditions, events on surface values,
-   output variables and the mesh are written by hand each time; `Conservation`
-   only gives `rhs`, `algebraic` and `boundary_conditions`.
-4. **`FullCell` is one 1000-line class with options,** not a composition of
-   electrode objects. Adding the SEI meant a second electrode method that
-   repeats much of the first.
-5. **Parameters are looked up by name inside the assembly.** The pieces take
-   numbers or symbols, which is flexible, but the mapping from parameter names
-   to closures lives only in `FullCell`.
+## Examples
 
-## What PR #1 adds
-
-Not on this branch; see https://github.com/mmsg-warwick/pybamm-net/pull/1.
-
-- `PotentialBalance`: a `Balance` whose flux follows the gradient of a
-  potential that is an algebraic unknown.
-- `GradientEnergy`, `LatticeMobility`, `flat_boundary_value`,
-  `MixingFunction.g`, `LatticeGas.spinodal` and `binodal`.
-- `log_activities(..., chemical_potential=)`.
-- `FullCell(phase_separating="positive")` and the parameter set
-  `LFP_like_NET`.
-
-## Longer examples
-
-- `examples/02-building-a-model.ipynb`: a generated balance, step by step.
-- `examples/07-building-the-dfn.ipynb`: the DFN-equivalent cell built by hand,
-  about 150 lines.
-- `examples/08-a-layer-on-a-particle.ipynb`: `Shell`, a layer that grows.
+`examples/01-quick-start.ipynb` to `examples/07-a-cell-and-the-dfn.ipynb`,
+listed in the README.
