@@ -1,19 +1,7 @@
-"""Regions, species and phases, and the sides of an equation between them."""
+"""Species and phases, and the sides of an equation between them."""
 
 from dataclasses import dataclass
 from fractions import Fraction
-
-
-@dataclass(frozen=True)
-class Region:
-    """A place that exists in the model, such as the particles of an electrode
-    or its pores. It has no shape, size or scale: those belong to the
-    representation of the geometry, chosen when the model is built."""
-
-    name: str
-
-    def __str__(self) -> str:
-        return self.name
 
 
 @dataclass(frozen=True)
@@ -80,8 +68,9 @@ class _Summable:
 
 @dataclass(frozen=True)
 class Phase:
-    """The species that share a region: a mixture, whose free energy and
-    transport are given later, as constitutive laws.
+    """A mixture of species, whose free energy and transport are given later,
+    as constitutive laws. Where it is, is said by the geometry: the layers
+    that it is one of the phases of.
 
     Every species is declared, including those that do not move, such as the
     lattice of an active material. Each one has a balance. Nothing else is
@@ -94,19 +83,16 @@ class Phase:
     ----------
     name
         Name of the phase.
-    region
-        The region the phase fills.
     species
         The species of the phase.
     """
 
     name: str
-    region: Region
     species: tuple[Species, ...]
 
     def __post_init__(self):
-        if not isinstance(self.region, Region):
-            msg = f"Phase {self.name!r} needs a Region, not {self.region!r}"
+        if not isinstance(self.name, str):
+            msg = f"The name of a Phase is a string, not {self.name!r}"
             raise TypeError(msg)
         object.__setattr__(self, "species", tuple(self.species))
         if not self.species:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .declarations import Constituent, Equation, Phase, Region
+from .declarations import Constituent, Equation, Phase
 
 
 @dataclass(frozen=True)
@@ -33,16 +33,18 @@ class Reaction:
       measured from the phase that loses positive charge to the one that
       gains it;
     * which part of its kinetics is "forward": the two transfer coefficients
-      of a Butler-Volmer law swap, and so does the direction of a one-way law.
+      of a Butler-Volmer law swap, and a :class:`ForwardOnly` law runs the
+      other way.
 
     An exchange-current density does not depend on the direction. Parameter
     values are therefore tied to the equation they were given for: turning a
     reaction round means changing the sign of its Gibbs energy with it.
 
-    By the convention of this library a reaction is written in its anodic
-    direction, in which positive charge passes towards the electrolyte, so that
-    a positive rate is a positive current. This cannot be checked here, where
-    nothing says which phase is on the side of the electrolyte.
+    By the convention of this library a reaction that runs both ways is
+    written in its anodic direction, in which positive charge passes towards
+    the electrolyte, so that a positive rate is a positive current. A reaction
+    that runs one way only is written the way it runs. Neither can be checked
+    here, where nothing says which phase is on the side of the electrolyte.
 
     Parameters
     ----------
@@ -97,12 +99,6 @@ class Reaction:
     def phases(self) -> tuple[Phase, ...]:
         """The phases whose species take part, in the order of the equation."""
         return tuple(dict.fromkeys(c.phase for c in self.stoichiometry))
-
-    @property
-    def regions(self) -> tuple[Region, ...]:
-        """The regions of those phases. A reaction between two regions takes
-        place where they meet."""
-        return tuple(dict.fromkeys(phase.region for phase in self.phases))
 
     def charge_into(self, phase: Phase) -> int | Fraction:
         """Net charge that goes into ``phase`` each time the reaction runs in

@@ -3,7 +3,7 @@
 import pybamm
 
 from .. import constitutive
-from ..definition import Charge, Definition, LatticeDiffusion
+from ..definition import Charge, LatticeDiffusion
 from ..geometry import Domain
 from ..species import Balance, Exchange
 from .parameters import Parameters, title
@@ -21,14 +21,6 @@ from .physics import (
 POINTS = 20
 
 
-def _phase_of(model: Definition, region, role: str):
-    phases = [phase for phase in model.phases if phase.region == region]
-    if not phases:
-        msg = f"The model has no phase in region {region.name!r}, the {role}"
-        raise ValueError(msg)
-    return phases[0]
-
-
 def build_single_particle(built) -> None:
     """Write the equations of ``built``, a :class:`~pybamm_net.Model` whose
     representation is one spherical particle in a reservoir.
@@ -37,19 +29,15 @@ def build_single_particle(built) -> None:
     is solved along the radius, with the reactions as its condition on the
     surface. Nothing is solved for in the reservoir.
     """
-    model, representation = built.definition, built.representation
+    model = built.definition
+    representation = built.shape = built.representation.resolve(model.geometry)
     if model.terminals is not None:
         msg = (
             "SingleParticle has no terminals: the potential of the particle "
             "against the reservoir is given"
         )
         raise ValueError(msg)
-    particle = _phase_of(model, representation.sphere, "sphere")
-    reservoir = _phase_of(model, representation.reservoir, "reservoir")
-    if len(model.phases) != 2:
-        others = [p.name for p in model.phases if p not in (particle, reservoir)]
-        msg = f"SingleParticle has no place for the phases {others}"
-        raise ValueError(msg)
+    particle, reservoir = representation.sphere, representation.reservoir
 
     parameters = Parameters()
     built._default_name = f"{particle} particle in {reservoir}"
@@ -64,7 +52,7 @@ def build_single_particle(built) -> None:
     mixing = mixing_function(laws, parameters, T)
     c_max = site_concentration(particle, parameters)
     Particle = title(particle.name)
-    domain = Domain.particle(representation.sphere.name, "r")
+    domain = Domain.particle(f"{particle.name} particle", "r")
     y = constitutive.occupancy(f"{Particle} occupancy of {species}", mixing, domain)
     y_surface = pybamm.surf(y)
     diffusion = lattice_diffusion(laws, mixing, y, T, parameters)
@@ -103,7 +91,9 @@ def build_single_particle(built) -> None:
                 f"Reaction {reaction.name!r}, which is not between "
                 f"{particle.name!r} and {reservoir.name!r},"
             )
-        built.placements[reaction] = f"on the surface of {representation.sphere}"
+        built.placements[reaction] = (
+            f"where {particle} meets {reservoir}: the surface of the sphere"
+        )
         for constituent, nu in reaction.stoichiometry.items():
             fixed = constituent.species not in (species, *balanced_by_circuit)
             if constituent.phase == particle and fixed and nu != 0:
@@ -158,8 +148,8 @@ def build_single_particle(built) -> None:
     }
 
     radius = parameters(
-        f"{title(representation.sphere.name)} radius [m]",
-        f"Radius of the sphere that represents {representation.sphere}",
+        f"{title(particle.name)} particle radius [m]",
+        f"Radius of the sphere as which {particle} is resolved",
     )
     built._geometry = domain.geometry(0, radius)
     built._var_pts = {domain.coordinate: POINTS}

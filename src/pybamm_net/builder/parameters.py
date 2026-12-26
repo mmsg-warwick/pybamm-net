@@ -1,7 +1,7 @@
 """The parameters of a built model: their names, and what each one is.
 
 Names are generated from the names that a definition gives to its phases,
-reactions and regions. They follow PyBaMM's wording, so that a phase called
+reactions and layers. They follow PyBaMM's wording, so that a phase called
 "negative electrode" gets PyBaMM's own "Maximum concentration in negative
 electrode [mol.m-3]".
 """

@@ -35,9 +35,9 @@ from ..builder.physics import (
     site_concentration,
     two_carrier_transport,
 )
-from ..builder.porous_stack import _moved_by, _phase_in
+from ..builder.porous_stack import _moved_by
 from ..definition import ButlerVolmer, LatticeDiffusion, TwoCarrierTransport
-from ..representation import PorousStack
+from ..representation import Multiscale
 
 SIDES = ("negative", "positive")
 
@@ -64,7 +64,7 @@ def dfn_parameter_values(
     Parameters
     ----------
     model
-        A cell on a :class:`~pybamm_net.PorousStack` of a negative electrode,
+        A :class:`~pybamm_net.Multiscale` cell of a negative electrode,
         a separator and a positive electrode, without shells, with one
         Butler-Volmer reaction in each electrode whose charge-transfer
         coefficient is 1/2, such as :class:`~pybamm_net.FullCell`.
@@ -77,10 +77,10 @@ def dfn_parameter_values(
         If the model is not of that kind.
     """
     values = parameter_values or model.default_parameter_values
-    definition, stack = model.definition, model.representation
-    if not isinstance(stack, PorousStack) or stack.shells:
-        raise _not_a_dfn("it is not a PorousStack without shells")
-    with_particles = [stack.region_in(name) is not None for name in stack.layers]
+    definition, stack = model.definition, model.shape
+    if not isinstance(model.representation, Multiscale) or stack.shells:
+        raise _not_a_dfn("it is not a Multiscale model without shells")
+    with_particles = [stack.spheres_in(name) is not None for name in stack.layers]
     if with_particles != [True, False, True]:
         raise _not_a_dfn(
             "its layers are not an electrode, a separator and an electrode"
@@ -89,7 +89,7 @@ def dfn_parameter_values(
     T = parameters("Reference temperature [K]", "")
 
     # The electrolyte, at the concentration c
-    pore = _phase_in(definition, stack.pores, "the pores")
+    pore = stack.pores
     pore_laws = definition.laws(pore)
     (ion,) = pore_laws.unknowns.compositions
     law = _moved_by(pore_laws, ion, TwoCarrierTransport)
@@ -123,7 +123,7 @@ def dfn_parameter_values(
     # The electrodes
     for side, name in zip(SIDES, (stack.layers[0], stack.layers[-1]), strict=True):
         Side, Layer = title(side), title(name)
-        phase = _phase_in(definition, stack.region_in(name), "which are spheres")
+        phase = stack.spheres_in(name)
         laws = definition.laws(phase)
         Phase = title(phase.name)
         (guest,) = laws.unknowns.compositions
@@ -194,7 +194,7 @@ def dfn_parameter_values(
             "particle radius [m]",
         ):
             ours = quantity.replace("electrode", name).replace(
-                "particle", stack.region_in(name).name
+                "particle", f"{phase.name} particle"
             )
             dfn[f"{Side} {quantity}"] = values[title(ours)]
 

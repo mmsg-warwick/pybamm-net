@@ -10,10 +10,12 @@ from .. import constitutive
 from ..constitutive.thermodynamics import F, R
 from ..definition import (
     ButlerVolmer,
+    Conduction,
     Constituent,
+    ForwardOnly,
+    LatticeDiffusion,
     LatticeGas,
     MeasuredMixing,
-    OneWay,
     Phase,
     Reaction,
     RedlichKister,
@@ -25,11 +27,69 @@ from ..definition import (
     VolumeConserving,
 )
 from ..reactions import butler_volmer, cathodic_gate
+from ..representation import EffectiveMedium, Shells, Spheres
 from .parameters import Parameters, title
 
 
 def not_built(what: str) -> NotImplementedError:
     return NotImplementedError(f"{what} cannot be built yet")
+
+
+def moving(resolved: ResolvedPhase) -> dict[Species, Any]:
+    """The species of a phase that a transport law moves, each with its law.
+    The medium that carriers move through and an immobile species are not
+    among them."""
+    moved = {}
+    for law in resolved.laws.transport:
+        if isinstance(law, LatticeDiffusion):
+            moved[law.guest] = law
+        elif isinstance(law, Conduction):
+            moved[law.carrier] = law
+        elif isinstance(law, TwoCarrierTransport):
+            moved[law.first] = moved[law.second] = law
+    return moved
+
+
+#: The scale on which each law is built for each way of resolving a phase.
+BUILT_SCALES = {
+    (Spheres, LatticeDiffusion): ("micro",),
+    (Spheres, Conduction): ("macro",),
+    (Shells, TwoCarrierTransport): ("micro",),
+    (EffectiveMedium, TwoCarrierTransport): ("macro",),
+}
+
+
+def check_scales(definition, resolution: dict) -> None:
+    """Check that the scale on which every species moves is stated, for no
+    species that does not move, and that it is one for which there are
+    equations. Nothing about the scales is assumed."""
+    for phase, how in resolution.items():
+        moved = moving(definition.laws(phase))
+        for species in (*how.micro, *how.macro):
+            if species not in moved:
+                msg = (
+                    f"{how} gives a scale to {species} of phase {phase.name!r}, "
+                    "which no transport law moves"
+                )
+                raise ValueError(msg)
+        unstated = [str(species) for species in moved if not how.scales(species)]
+        if unstated:
+            msg = (
+                f"The scale on which {', '.join(unstated)} of phase "
+                f"{phase.name!r} moves is not stated: micro, macro or both, in "
+                f"{type(how).__name__}(micro=[...], macro=[...])"
+            )
+            raise ValueError(msg)
+        for species, law in moved.items():
+            stated = how.scales(species)
+            built = BUILT_SCALES.get((type(how), type(law)))
+            if stated != built:
+                scales = " and ".join(f"{scale}scale" for scale in stated)
+                only = f" (it is built on the {built[0]}scale)" if built else ""
+                raise not_built(
+                    f"{law} of phase {phase.name!r} on the {scales} of "
+                    f"{type(how).__name__}{only}"
+                )
 
 
 def mixing_function(
@@ -362,19 +422,18 @@ def interface(
     source, sink, charge, U = rest.source, rest.sink, rest.charge, rest.potential
     eta = potentials[source] - potentials[sink] - U
 
-    kinetics, direction = laws.kinetics, None
-    if isinstance(kinetics, OneWay):
-        kinetics, direction = kinetics.law, kinetics.direction
+    kinetics, forward_only = laws.kinetics, False
+    if isinstance(kinetics, ForwardOnly):
+        kinetics, forward_only = kinetics.law, True
     if not isinstance(kinetics, ButlerVolmer):
         raise not_built(f"{laws.kinetics} of reaction {reaction.name!r}")
     j0 = exchange_current_density(reaction, concentrations, T, parameters)
     alpha = charge_transfer_coefficient(reaction, parameters)
     current_density = butler_volmer(j0, eta, T, alpha)
-    if direction is not None:
+    if forward_only:
         # a smooth switch on the sign of the driving force: the rate is still
         # zero at equilibrium, and the reaction stops where it would reverse
-        against = eta if direction == "backward" else -eta
-        current_density = current_density * cathodic_gate(against, T)
+        current_density = current_density * cathodic_gate(-eta, T)
     return Interface(
         reaction=reaction,
         source=source,

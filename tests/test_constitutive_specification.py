@@ -5,11 +5,6 @@ import pytest
 import pybamm_net as net
 from pybamm_net.definition import Law, Mechanics, ResolvedPhase
 
-PARTICLES, PORES, LAYER = (
-    net.Region("negative particles"),
-    net.Region("pores"),
-    net.Region("SEI"),
-)
 LATTICE = net.Species("lattice", charge=1)
 LI = net.Species("Li")
 E = net.Species("e-", charge=-1)
@@ -18,9 +13,17 @@ LI_ION = net.Species("Li+", charge=1)
 ANION = net.Species("anion", charge=-1)
 PRODUCT = net.Species("SEI product")
 
-GRAPHITE = net.Phase("graphite", PARTICLES, [LATTICE, LI, E])
-ELECTROLYTE = net.Phase("electrolyte", PORES, [SOLVENT, LI_ION, ANION])
-SEI = net.Phase("SEI", LAYER, [PRODUCT, LI_ION, E])
+GRAPHITE = net.Phase("graphite", [LATTICE, LI, E])
+ELECTROLYTE = net.Phase("electrolyte", [SOLVENT, LI_ION, ANION])
+SEI = net.Phase("SEI", [PRODUCT, LI_ION, E])
+BARE = net.Stack(net.PorousLayer("electrode", [GRAPHITE, ELECTROLYTE]))
+COVERED = net.Stack(
+    net.PorousLayer(
+        "electrode",
+        [GRAPHITE, SEI, ELECTROLYTE],
+        interfaces=[(GRAPHITE, SEI), (SEI, ELECTROLYTE)],
+    )
+)
 
 INTERCALATION = net.Reaction(
     "intercalation", GRAPHITE[LI] >> ELECTROLYTE[LI_ION] + GRAPHITE[E]
@@ -32,7 +35,7 @@ ELECTRON_TRANSFER = net.Reaction("electron transfer", SEI[E] >> GRAPHITE[E])
 ION_TRANSFER = net.Reaction("ion transfer", SEI[LI_ION] >> ELECTROLYTE[LI_ION])
 FORMATION = net.Reaction(
     "formation",
-    SEI[PRODUCT] >> ELECTROLYTE[LI_ION] + ELECTROLYTE[SOLVENT] + SEI[E],
+    ELECTROLYTE[LI_ION] + ELECTROLYTE[SOLVENT] + SEI[E] >> SEI[PRODUCT],
 )
 
 GRAPHITE_TRANSPORT = [
@@ -55,7 +58,7 @@ ASSUMED = {"mechanics": net.Incompressible(), "charge": net.Electroneutral()}
 DEFAULTS = net.Defaults(
     **ASSUMED, kinetics=net.ButlerVolmer(), volume=net.VolumeConserving()
 )
-ONE_WAY = net.OneWay(net.ButlerVolmer(), "backward")
+ONE_WAY = net.ForwardOnly(net.ButlerVolmer())
 
 
 def constitutive(laws=None, defaults=DEFAULTS):
@@ -134,7 +137,7 @@ def test_laws_print_as_written():
     assert str(net.TwoCarrierTransport(LI_ION, ANION, medium=SOLVENT)) == (
         "TwoCarrierTransport(Li+, anion, medium=solvent)"
     )
-    assert str(ONE_WAY) == "OneWay(ButlerVolmer, 'backward')"
+    assert str(ONE_WAY) == "ForwardOnly(ButlerVolmer)"
 
 
 def test_laws_check_their_species():
@@ -160,12 +163,13 @@ def test_laws_check_their_species():
         net.RedlichKister(LI, LATTICE, terms=2.0)
 
 
-def test_one_way_refers_to_the_equation():
-    with pytest.raises(ValueError, match='"forward" or "backward"'):
-        net.OneWay(net.ButlerVolmer(), "cathodic")
-    for law in (net.Equilibrium(), net.OneWay(net.ButlerVolmer(), "forward"), "BV"):
+def test_forward_only_takes_a_law_for_the_rate():
+    """Its direction is that of the equation, so there is none to give."""
+    with pytest.raises(TypeError):
+        net.ForwardOnly(net.ButlerVolmer(), "backward")
+    for law in (net.Equilibrium(), ONE_WAY, "BV"):
         with pytest.raises(TypeError, match="needs a law for the rate"):
-            net.OneWay(law, "forward")
+            net.ForwardOnly(law)
 
 
 # Laws by slot -------------------------------------------------------------------
@@ -340,7 +344,7 @@ def test_everything_missing_is_reported_at_once():
         {GRAPHITE: partial}, defaults=net.Defaults(mechanics=net.Incompressible())
     )
     with pytest.raises(net.IncompleteModelError) as error:
-        net.Definition([GRAPHITE, ELECTROLYTE], [INTERCALATION], laws)
+        net.Definition(BARE, [INTERCALATION], laws)
     assert str(error.value).splitlines() == [
         "Laws are missing. State them, or give a default where one can be given.",
         "  graphite:      no law of charge; lattice has no transport law; "
@@ -378,7 +382,7 @@ def test_unknowns_of_the_phases_of_the_paper(phase, unknown, filler, balancing):
 
 def test_species_and_constraints_must_leave_what_mixing_describes():
     pairs = net.Species("ion pairs")
-    four = net.Phase("electrolyte", PORES, [SOLVENT, LI_ION, ANION, pairs])
+    four = net.Phase("electrolyte", [SOLVENT, LI_ION, ANION, pairs])
     stated = net.PhaseLaws(
         mixing=ELECTROLYTE_LAWS.mixing,
         transport=[*ELECTROLYTE_LAWS.transport, net.Immobile(pairs)],
@@ -392,7 +396,7 @@ def test_species_and_constraints_must_leave_what_mixing_describes():
 def test_electroneutrality_needs_charges_that_cancel():
     # A lattice without a charge leaves the electrons nothing to balance.
     neutral = net.Species("lattice")
-    phase = net.Phase("graphite", PARTICLES, [neutral, LI, E])
+    phase = net.Phase("graphite", [neutral, LI, E])
     stated = net.PhaseLaws(
         mixing=net.LatticeGas(LI, neutral),
         transport=[net.LatticeDiffusion(LI), net.Conduction(E), net.Immobile(neutral)],
@@ -417,9 +421,9 @@ SEI_REACTION_LAWS = {
 }
 
 
-def defined(phases=(GRAPHITE, ELECTROLYTE, SEI), reactions=SEI_REACTIONS, laws=None):
+def defined(reactions=SEI_REACTIONS, laws=None, geometry=COVERED):
     return net.Definition(
-        phases, reactions, constitutive(SEI_REACTION_LAWS | (laws or {}))
+        geometry, reactions, constitutive(SEI_REACTION_LAWS | (laws or {}))
     )
 
 
@@ -460,8 +464,8 @@ def test_definition_prints_what_was_resolved():
         "anion balances the charge (Electroneutral)\n"
     ) in printed
     assert (
-        "formation: SEI product|SEI >> Li+|electrolyte + solvent|electrolyte + e-|SEI\n"
-        "  kinetics: OneWay(ButlerVolmer, 'backward')\n"
+        "formation: Li+|electrolyte + solvent|electrolyte + e-|SEI >> SEI product|SEI\n"
+        "  kinetics: ForwardOnly(ButlerVolmer)\n"
         "  volume: VolumeConserving (default)"
     ) in printed
     assert (
@@ -471,13 +475,48 @@ def test_definition_prints_what_was_resolved():
 
 def test_definition_is_checked_to_be_consistent():
     with pytest.raises(ValueError, match="phase 'SEI', which is not a phase of the"):
-        defined(phases=[GRAPHITE, ELECTROLYTE])
+        defined(geometry=BARE)
     with pytest.raises(ValueError, match="Laws are given for reaction 'intercalat"):
         defined(laws={INTERCALATION: net.ReactionLaws()})
-    with pytest.raises(ValueError, match="more than one phase called 'SEI'"):
-        defined(phases=[GRAPHITE, ELECTROLYTE, SEI, net.Phase("SEI", PORES, [LI])])
     with pytest.raises(ValueError, match="more than one reaction called 'formation'"):
         defined(reactions=[FORMATION, FORMATION])
-    other = net.Phase("binder", PORES, [LI])
-    with pytest.raises(ValueError, match="more than one phase in region 'pores'"):
-        defined(phases=[GRAPHITE, ELECTROLYTE, SEI, other])
+    with pytest.raises(TypeError, match="geometry of a model is a Stack"):
+        defined(geometry=[(GRAPHITE, ELECTROLYTE)])
+    with pytest.raises(TypeError, match="reactions of a model are Reactions, not"):
+        defined(reactions=[GRAPHITE, ELECTROLYTE])
+
+
+def test_definition_takes_its_phases_from_its_geometry():
+    """The phases of a model are those of its layers, and a reaction between
+    two of them takes place on their interface."""
+    sei_cell = defined()
+    assert sei_cell.phases == (GRAPHITE, SEI, ELECTROLYTE)
+    with pytest.raises(
+        ValueError, match="'graphite' and 'electrolyte', which have no interface"
+    ) as error:
+        defined(reactions=[*SEI_REACTIONS, INTERCALATION])
+    assert "with that pair among its interfaces" in str(error.value)
+    inner, outer = COVERED.interfaces
+    assert sei_cell.interfaces(FORMATION) == (outer,)
+    assert sei_cell.interfaces(SEI_INTERCALATION) == (inner,)
+    assert sei_cell.on(inner) == (SEI_INTERCALATION, ELECTRON_TRANSFER)
+    assert sei_cell.on(outer) == (ION_TRANSFER, FORMATION)
+    printed = str(sei_cell)
+    assert "electrode: porous, of graphite, SEI, electrolyte" in printed
+    assert (
+        "graphite | SEI, in the electrode\n"
+        "    SEI intercalation, electron transfer\n"
+        "SEI | electrolyte, in the electrode\n"
+        "    ion transfer, formation"
+    ) in printed
+    # an interface on which nothing happens is shown too
+    at_rest = {ELECTRON_TRANSFER: net.ReactionLaws(kinetics=net.Equilibrium())}
+    inner_only = net.Definition(
+        COVERED, [SEI_INTERCALATION, ELECTRON_TRANSFER], constitutive(at_rest)
+    )
+    assert "SEI | electrolyte, in the electrode\n    no reaction" in str(inner_only)
+    # a reaction within one phase needs no interface
+    pairing = net.Reaction(
+        "pairing", ELECTROLYTE[LI_ION] + ELECTROLYTE[ANION] >> ELECTROLYTE[SOLVENT]
+    )
+    assert defined(reactions=[*SEI_REACTIONS, pairing]).interfaces(pairing) == ()

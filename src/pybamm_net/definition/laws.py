@@ -9,7 +9,7 @@ has a base class here, which says what the slot is for.
 """
 
 from dataclasses import dataclass, fields
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 from .declarations import Species
 
@@ -416,38 +416,34 @@ class Equilibrium(Kinetics):
 
 
 @dataclass(frozen=True)
-class OneWay(Kinetics):
-    """A law that is cut off in one direction, for a reaction that does not
-    run the other way.
+class ForwardOnly(Kinetics):
+    """The reaction runs only in the direction in which it is written, that of
+    its ``>>``: write it the way it goes.
+
+    Its rate is that of ``law`` while the driving force is forwards, and falls
+    smoothly to zero where it would turn the reaction round. So the rate is
+    still zero at equilibrium and never runs against its driving force: the
+    reaction dissipates or stands still. (A Tafel law would not do: it keeps
+    one branch of the rate, which runs forwards whatever the driving force.)
 
     Parameters
     ----------
     law
         The law the rate follows in the direction it runs.
-    direction
-        "forward", the direction of the ``>>`` of the reaction, or "backward".
-        It refers to the equation as written.
     """
 
     law: Kinetics
-    direction: Literal["forward", "backward"]
 
     def __post_init__(self):
         super().__post_init__()
         if not isinstance(self.law, Kinetics) or isinstance(
-            self.law, OneWay | Equilibrium
+            self.law, ForwardOnly | Equilibrium
         ):
-            msg = f"OneWay needs a law for the rate, not {self.law!r}"
+            msg = f"ForwardOnly needs a law for the rate, not {self.law!r}"
             raise TypeError(msg)
-        if self.direction not in ("forward", "backward"):
-            msg = (
-                f'OneWay runs "forward" or "backward" with respect to the '
-                f"equation of the reaction, not {self.direction!r}"
-            )
-            raise ValueError(msg)
 
     def __str__(self) -> str:
-        return f"OneWay({self.law}, {self.direction!r})"
+        return f"ForwardOnly({self.law})"
 
 
 # Volume --------------------------------------------------------------------------

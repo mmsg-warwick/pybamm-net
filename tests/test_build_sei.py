@@ -8,9 +8,11 @@ import pybamm
 import pytest
 from test_build_porous_stack import (
     ANODIC,
-    LAYERS,
+    GEOMETRY,
     POINTS,
+    POSITIVE,
     REFERENCE,
+    SEPARATOR,
     Li,
     Li_ion,
     cell,
@@ -19,12 +21,9 @@ from test_build_porous_stack import (
     electrolyte,
     graphite,
     lattice,
-    negative_particle,
+    multiscale,
     nmc,
-    pores,
-    positive_particle,
     solvent,
-    stack,
 )
 from test_build_porous_stack import parameter_values as without_layer
 
@@ -46,11 +45,10 @@ DAY = (
     "Rest for 14 hours",
 )
 
-# The layer: a region, a phase with the species that it is made of, and the
-# four reactions on its two faces, which take the place of intercalation
-layer = net.Region("SEI")
+# The layer: a phase with the species that it is made of, and the four
+# reactions on its two faces, which take the place of intercalation
 product = net.Species("SEI product")
-sei = net.Phase("SEI", layer, [product, Li_ion, e])
+sei = net.Phase("SEI", [product, Li_ion, e])
 
 inner_intercalation = net.Reaction(
     "SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e]
@@ -59,8 +57,16 @@ electron_transfer = net.Reaction("electron transfer", sei[e] >> graphite[e])
 ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
 formation = net.Reaction(
     "formation",
-    sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e],
+    electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product],
 )
+# The layer is a third phase of the negative electrode, between the other two
+COATED = net.PorousLayer(
+    "negative electrode",
+    [graphite, sei, electrolyte],
+    interfaces=[(graphite, sei), (sei, electrolyte)],
+)
+SEI_GEOMETRY = net.Stack(COATED, SEPARATOR, POSITIVE)
+SHELLS = {sei: net.Shells(micro=[Li_ion, e])}
 REACTIONS = (
     inner_intercalation,
     electron_transfer,
@@ -74,7 +80,7 @@ SEI_LAWS = {
         transport=[net.TwoCarrierTransport(Li_ion, e), net.Immobile(product)],
     ),
     electron_transfer: net.ReactionLaws(kinetics=net.Equilibrium()),
-    formation: net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "backward")),
+    formation: net.ReactionLaws(kinetics=net.ForwardOnly(net.ButlerVolmer())),
 }
 
 
@@ -82,9 +88,8 @@ def with_sei(reactions=REACTIONS, laws=None, **changes):
     """The cell with the layer."""
     return cell(
         reactions=reactions,
-        phases=[graphite, nmc, electrolyte, sei],
         constitutive=constitutive(laws=SEI_LAWS if laws is None else laws),
-        representation=stack(shells={layer: negative_particle}, **changes),
+        **({"geometry": SEI_GEOMETRY, "representation": multiscale(SHELLS)} | changes),
     )
 
 
@@ -190,13 +195,20 @@ STORED = (
 )
 
 
+def as_written(name: str) -> int:
+    """The cell assembled by hand had formation written as the product
+    dissolving. Here it is written the way it runs, so its current and its
+    overpotential have the other sign."""
+    return -1 if name.startswith("Formation") else 1
+
+
 @pytest.mark.parametrize("name", SAME)
 def test_equal_to_the_cell_assembled_by_hand(discharge, name):
     """On a 1C discharge, with a solver a hundred times tighter than
     elsewhere: the two cells are apart by its tolerance. The current in the
     layer is a difference of potentials that are nearly equal, and agrees
     less closely."""
-    expected = REFERENCE[f"layer: {name}"]
+    expected = as_written(name) * REFERENCE[f"layer: {name}"]
     scale = np.abs(expected).max()
     tolerance = 1e-5 if name == "SEI current density [A.m-2]" else 1e-7
     np.testing.assert_allclose(
@@ -206,7 +218,7 @@ def test_equal_to_the_cell_assembled_by_hand(discharge, name):
 
 @pytest.mark.parametrize("name", STORED)
 def test_storage_is_that_of_the_cell_assembled_by_hand(storage, name):
-    expected = REFERENCE[f"storage: {name}"]
+    expected = as_written(name) * REFERENCE[f"storage: {name}"]
     scale = np.abs(expected).max()
     np.testing.assert_allclose(
         storage[name].entries, expected, rtol=1e-6, atol=1e-6 * scale
@@ -259,15 +271,15 @@ def test_the_pores_lose_the_volume_that_the_layer_gains(discharge):
 
 
 def test_the_layer_grows_by_the_molar_volume_of_what_is_made(discharge):
-    """Formation is written as the product dissolving, and runs backwards:
-    each mole that it makes adds the molar volume to the layer."""
+    """Formation is written the way it runs: each mole that it makes adds
+    the molar volume to the layer."""
     volume = parameter_values()["Molar volume of SEI product in SEI [m3.mol-1]"]
     rate = discharge["Formation rate [mol.m-2.s-1]"].entries
-    assert rate.min() < 0
+    assert rate.max() > 0
     # the switch is smooth: what it lets through the wrong way is negligible
-    assert rate.max() < 1e-3 * -rate.min()
+    assert -rate.min() < 1e-3 * rate.max()
     np.testing.assert_allclose(
-        discharge["SEI growth rate [m.s-1]"].entries, -volume * rate, rtol=1e-12
+        discharge["SEI growth rate [m.s-1]"].entries, volume * rate, rtol=1e-12
     )
     # filling the sites of the layer does not thicken it
     filled = discharge["Total Li+ in SEI [mol]"].entries
@@ -288,11 +300,14 @@ def test_electron_transfer_stays_at_equilibrium(discharge):
         discharge["SEI intercalation current density [A.m-2]"].entries
         + discharge["Electron transfer current density [A.m-2]"].entries
     )
+    # the current of a reaction is counted in the direction it is written
+    # in: ion transfer takes positive charge out of the layer, formation
+    # brings it in
     outer = (
         discharge["Ion transfer current density [A.m-2]"].entries
-        + discharge["Formation current density [A.m-2]"].entries
+        - discharge["Formation current density [A.m-2]"].entries
     )
-    radius = parameter_values()["Negative particle radius [m]"]
+    radius = parameter_values()["Graphite particle radius [m]"]
     ratio = (1 + discharge["SEI thickness [m]"].entries / radius) ** 2
     np.testing.assert_allclose(inner, ratio * outer, rtol=1e-10)
     np.testing.assert_allclose(
@@ -319,7 +334,7 @@ def test_rest_starts_at_the_equilibrium_of_the_reactions_that_run_both_ways(buil
         np.testing.assert_allclose(overpotential, 0, atol=1e-9)
     thermal = R * 298.15 / F
     np.testing.assert_allclose(
-        rest["Formation overpotential [V]"].entries, -6 * thermal, atol=1e-9
+        rest["Formation overpotential [V]"].entries, 6 * thermal, atol=1e-9
     )
     steady(rest["Voltage [V]"].entries, atol=1e-9)
 
@@ -342,37 +357,28 @@ def test_formation_runs_one_way(discharge, cycle):
     for solution in (discharge, cycle):
         j_form = solution["Formation current density [A.m-2]"].entries
         # the switch is smooth: what it lets through the wrong way is negligible
-        assert j_form.max() < 1e-3 * -j_form.min()
+        assert -j_form.min() < 1e-3 * j_form.max()
         thickness = solution["X-averaged SEI thickness [m]"].entries
         assert np.all(np.diff(thickness) > -1e-6 * np.ptp(thickness))
 
 
-def test_one_way_refers_to_the_equation_as_written(discharge):
-    """Formation turned round and let run forwards is the same reaction."""
+def test_forward_only_refers_to_the_equation_as_written():
+    """Formation written as the product dissolving, and let run forwards
+    only, is another reaction: the layer may dissolve and cannot grow."""
     turned = net.Reaction(
         "formation",
-        electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product],
+        sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e],
     )
-    forward = net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "forward"))
     reactions = (*REACTIONS[:3], turned, REACTIONS[4])
     laws = {key: law for key, law in SEI_LAWS.items() if key != formation}
+    laws[turned] = SEI_LAWS[formation]
     gibbs = "Formation dimensionless reaction Gibbs energy [-]"
     values = parameter_values()
     values[gibbs] = -values[gibbs]
-    solution = solve(
-        with_sei(reactions, laws | {turned: forward}), values, solver=tighter()
-    )
-    np.testing.assert_allclose(
-        solution["SEI thickness [m]"].entries,
-        discharge["SEI thickness [m]"].entries,
-        rtol=1e-9,
-    )
-    np.testing.assert_allclose(
-        solution["Formation current density [A.m-2]"].entries,
-        -discharge["Formation current density [A.m-2]"].entries,
-        rtol=1e-6,
-        atol=1e-12,
-    )
+    solution = solve(with_sei(reactions, laws), values)
+    thickness = solution["X-averaged SEI thickness [m]"].entries
+    assert np.all(np.diff(thickness) <= 1e-9 * thickness[0])
+    assert solution["Formation current density [A.m-2]"].entries.max() < 1e-9
 
 
 def test_pore_closure_stops_the_solve(built):
@@ -425,7 +431,7 @@ def test_a_layer_without_formation_conserves_lithium_and_charge(passive):
     np.testing.assert_allclose(total, total[0], rtol=1e-11)
     # the layer stores no charge: what enters through its inner face leaves
     # through its outer one
-    radius = parameter_values()["Negative particle radius [m]"]
+    radius = parameter_values()["Graphite particle radius [m]"]
     ratio = (1 + 5e-9 / radius) ** 2
     np.testing.assert_allclose(
         solution["SEI intercalation current density [A.m-2]"].entries[:, 1:],
@@ -481,8 +487,8 @@ def test_every_parameter_is_described(built):
         "Negative electrode thickness [m]",
         "Separator thickness [m]",
         "Positive electrode thickness [m]",
-        "Negative particle radius [m]",
-        "Positive particle radius [m]",
+        "Graphite particle radius [m]",
+        "NMC particle radius [m]",
     }
     assert used | geometry == set(built.parameter_descriptions)
     assert set(built.parameter_descriptions) == set(parameter_values().keys())
@@ -500,32 +506,41 @@ def test_parameters_of_the_layer(built):
     )
     assert "with SEI" not in described["Positive electrode porosity"]
     gibbs = described["Formation dimensionless reaction Gibbs energy [-]"]
-    assert "SEI product|SEI >> Li+|electrolyte + solvent|electrolyte + e-|SEI" in gibbs
+    assert "Li+|electrolyte + solvent|electrolyte + e-|SEI >> SEI product|SEI" in gibbs
     # an equilibrium has a Gibbs energy and no rate
     assert "Electron transfer dimensionless reaction Gibbs energy [-]" in described
     assert "Electron transfer exchange-current density [A.m-2]" not in described
 
 
 def test_model_says_where_each_reaction_takes_place(built):
-    """Deduced from the phases of the reaction and from what the
-    representation puts in contact."""
+    """On the interface of its phases: a face of the layer is known by what
+    is on its other side."""
+    inner = "where SEI meets graphite: the inner face of its shells"
+    outer = "where SEI meets electrolyte: the outer face of its shells"
     assert built.placements == {
-        inner_intercalation: "on the inner face of SEI",
-        electron_transfer: "on the inner face of SEI",
-        ion_transfer: "on the outer face of SEI",
-        formation: "on the outer face of SEI",
-        ANODIC[1]: "on the surface of positive particle",
+        inner_intercalation: inner,
+        electron_transfer: inner,
+        ion_transfer: outer,
+        formation: outer,
+        ANODIC[1]: "where NMC meets electrolyte: the surface of its spheres",
     }
     text = str(built)
     assert "Where the reactions take place" in text
-    assert "formation: on the outer face of SEI" in text
-    assert "positive intercalation: on the surface of positive particle" in text
+    assert f"formation: {outer}" in text
 
 
-def test_model_prints_its_shell(built):
-    assert "SEI: a shell on negative particle" in str(built)
+def test_model_prints_its_interfaces_and_its_shells(built):
+    text = str(built)
+    assert "negative electrode: porous, of graphite, SEI, electrolyte" in text
+    assert (
+        "graphite | SEI, in the negative electrode\n"
+        "    SEI intercalation, electron transfer\n"
+        "SEI | electrolyte, in the negative electrode\n"
+        "    ion transfer, formation"
+    ) in text
+    assert "SEI: Shells(micro: Li+, e-), on the spheres of graphite" in text
     assert "xi_SEI" in built.default_var_pts
-    assert "negative particle SEI" in built.default_geometry
+    assert "graphite particle SEI" in built.default_geometry
 
 
 def test_mixing_laws_say_which_species_carry_volume():
@@ -543,34 +558,41 @@ def test_mixing_laws_say_which_species_carry_volume():
 # What is refused -----------------------------------------------------------------
 
 
-def test_particles_under_a_shell_do_not_meet_the_pores():
-    with pytest.raises(ValueError, match="do not meet: 'SEI' is between them"):
+def test_particles_under_a_shell_do_not_meet_the_medium():
+    with pytest.raises(
+        ValueError, match="'graphite' and 'electrolyte', which have no interface"
+    ) as error:
         with_sei((*REACTIONS, ANODIC[0]))
+    assert "with that pair among its interfaces" in str(error.value)
 
 
-def test_a_reaction_needs_phases_that_are_in_contact():
-    """The two electrodes are in different layers, and the layer on the
-    negative particles does not reach the positive ones."""
+def test_a_reaction_needs_phases_that_meet():
+    """It takes place on the interface of its phases, so a definition
+    without that interface is refused, whatever the representation."""
     shuttle = net.Reaction("shuttle", graphite[Li] + nmc[e] >> nmc[Li] + graphite[e])
-    with pytest.raises(ValueError, match="'graphite' and 'NMC', which do not meet"):
+    apart = "'graphite' and 'NMC', which have no interface"
+    with pytest.raises(ValueError, match=apart):
         with_sei((*REACTIONS, shuttle))
-    with pytest.raises(ValueError, match="'graphite' and 'NMC', which do not meet"):
+    with pytest.raises(ValueError, match=apart):
         cell(reactions=(*ANODIC, shuttle))
+    with pytest.raises(ValueError, match=apart):
+        net.Definition(SEI_GEOMETRY, (*REACTIONS, shuttle), constitutive(laws=SEI_LAWS))
     across = net.Reaction("across", sei[e] >> nmc[e])
-    with pytest.raises(ValueError, match="'SEI' and 'NMC', which do not meet"):
+    with pytest.raises(ValueError, match="'SEI' and 'NMC', which have no interface"):
         with_sei((*REACTIONS, across))
-    # in a bulk, or where three phases meet
+    # three phases need an interface of each pair
+    triple = net.Reaction(
+        "triple", graphite[Li] + sei[e] >> electrolyte[Li_ion] + 2 * graphite[e]
+    )
+    with pytest.raises(ValueError, match="'graphite' and 'electrolyte', which have"):
+        with_sei((*REACTIONS, triple))
+    # a reaction within one phase needs none, and is not built
     anion = electrolyte.species[2]
     bulk = net.Reaction(
         "pairing", electrolyte[Li_ion] + electrolyte[anion] >> electrolyte[solvent]
     )
     with pytest.raises(NotImplementedError, match="not between two phases"):
         with_sei((*REACTIONS, bulk))
-    triple = net.Reaction(
-        "triple", graphite[Li] + sei[e] >> electrolyte[Li_ion] + 2 * graphite[e]
-    )
-    with pytest.raises(NotImplementedError, match="'graphite', 'SEI', 'electrolyte'"):
-        with_sei((*REACTIONS, triple))
 
 
 def test_what_is_not_built_says_so():
@@ -605,37 +627,58 @@ def test_what_is_not_built_says_so():
             net.Immobile(product),
         ],
     )
-    with pytest.raises(NotImplementedError, match="in a shell, which is not TwoCarr"):
+    with pytest.raises(
+        NotImplementedError, match=r"LatticeDiffusion\(Li\+\).*microscale of Shells"
+    ):
         with_sei(laws=SEI_LAWS | {sei: diffusing})
 
 
-@pytest.mark.parametrize(
-    ("shells", "error", "message"),
-    [
-        ({"SEI": negative_particle}, TypeError, "needs Regions"),
-        ({layer: pores}, ValueError, "not one of the regions of spheres"),
-        ({layer: "negative particle"}, ValueError, "not one of the regions of spheres"),
-        ({pores: negative_particle}, ValueError, "a shell and something else"),
-        (
-            {positive_particle: negative_particle},
-            ValueError,
-            "a shell and something else",
-        ),
-        (
-            {layer: negative_particle, net.Region("film"): negative_particle},
-            ValueError,
-            "more than one shell",
-        ),
-    ],
-)
-def test_shells_of_a_stack_are_checked(shells, error, message):
-    with pytest.raises(error, match=message):
-        stack(shells=shells)
+def test_shells_are_on_the_spheres_that_they_meet():
+    """The scale separation says that the layer is in shells; which spheres
+    they are on is read from the interfaces."""
+    shape = multiscale(SHELLS).resolve(SEI_GEOMETRY)
+    assert shape.shells == {sei: graphite}
+    assert shape.shell_on(graphite) == sei
+    assert shape.shell_on(nmc) is None
+    assert multiscale().resolve(GEOMETRY).shells == {}
+    assert "SEI: Shells(micro: Li+, e-), on the spheres of graphite" in str(shape)
+    # the order in which the phases and the interfaces are given does not matter
+    turned = net.PorousLayer(
+        "negative electrode",
+        [electrolyte, sei, graphite],
+        interfaces=[(electrolyte, sei), (sei, graphite)],
+    )
+    again = multiscale(SHELLS).resolve(net.Stack(turned, SEPARATOR, POSITIVE))
+    assert again.shells == shape.shells
 
 
-def test_stack_says_where_its_shells_are():
-    with_shell = stack(shells={layer: negative_particle})
-    assert with_shell.shell_on(negative_particle) == layer
-    assert with_shell.shell_on(positive_particle) is None
-    assert stack().shells == {}
-    assert LAYERS[0] in str(with_shell)
+def test_shells_meet_their_spheres_and_the_medium_and_nothing_else():
+    def geometry(*interfaces, phases=(graphite, sei, electrolyte)):
+        layer = net.PorousLayer(
+            "negative electrode", list(phases), interfaces=list(interfaces)
+        )
+        return net.Stack(layer, SEPARATOR, POSITIVE)
+
+    resolve = multiscale(SHELLS).resolve
+    # on no spheres
+    with pytest.raises(ValueError, match="need to meet one phase of spheres"):
+        resolve(geometry((sei, electrolyte), (graphite, electrolyte)))
+    # which do not reach the medium
+    with pytest.raises(ValueError, match="need to meet 'electrolyte' on their other"):
+        resolve(geometry((graphite, sei)))
+    # a layer that is cracked: the spheres meet the medium too
+    with pytest.raises(NotImplementedError, match="covered in part"):
+        resolve(geometry((graphite, sei), (sei, electrolyte), (graphite, electrolyte)))
+
+
+def test_the_scale_of_the_species_of_a_shell_is_stated():
+    with pytest.raises(ValueError, match="scale on which e- of phase 'SEI' moves"):
+        with_sei(representation=multiscale({sei: net.Shells(micro=[Li_ion])}))
+    along = net.Shells(micro=[Li_ion], macro=[e])
+    with pytest.raises(NotImplementedError, match="macroscale of Shells"):
+        with_sei(representation=multiscale({sei: along}))
+
+
+def test_a_phase_that_is_not_resolved_is_refused():
+    with pytest.raises(ValueError, match="does not say how SEI is resolved"):
+        with_sei(representation=multiscale())

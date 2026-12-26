@@ -9,13 +9,11 @@ from .. import constitutive
 from ..constitutive.thermodynamics import F
 from ..definition import (
     Conduction,
-    Definition,
+    ForwardOnly,
     Immobile,
     LatticeDiffusion,
-    OneWay,
     Phase,
     Reaction,
-    Region,
     ResolvedPhase,
     TwoCarrierTransport,
 )
@@ -24,6 +22,7 @@ from ..geometry import Domain, Shell, sphere_specific_area
 from ..species import Balance, ChargeBalance, Conservation, Exchange
 from .parameters import Parameters, title
 from .physics import (
+    check_scales,
     equilibrium,
     initial_occupancy,
     interface,
@@ -42,7 +41,7 @@ POINTS_ELECTRODE, POINTS_SEPARATOR, POINTS_RADIUS, POINTS_SHELL = 20, 10, 20, 10
 
 
 def coordinate(prefix: str, name: str) -> str:
-    """Name of the coordinate of a layer or of a region: PyBaMM tells the
+    """Name of the coordinate of a layer or of a phase: PyBaMM tells the
     coordinates of a mesh apart by their names."""
     return f"{prefix}_{name.replace(' ', '_')}"
 
@@ -88,7 +87,6 @@ class _Shell:
 
     phase: Phase
     laws: ResolvedPhase
-    region: Region
     solid: _Solid
     domain: Domain
     ion: Any
@@ -144,14 +142,6 @@ class _Shell:
         return self.y_outer, self.phi_outer
 
 
-def _phase_in(definition: Definition, region, role: str) -> Phase:
-    for phase in definition.phases:
-        if phase.region == region:
-            return phase
-    msg = f"The model has no phase in region {region.name!r}, {role}"
-    raise ValueError(msg)
-
-
 def _moved_by(laws: ResolvedPhase, species, kind):
     """The law of the given kind that moves a species of a phase."""
     for law in laws.laws.transport:
@@ -185,34 +175,26 @@ def build_porous_stack(built) -> None:
     those are is said by the mixing law of the phase. Its reactions conserve
     volume, so the phase of the pores loses what the shell gains.
     """
-    definition, stack = built.definition, built.representation
+    definition = built.definition
+    stack = built.shape = built.representation.resolve(definition.geometry)
     parameters = Parameters()
     conservation = Conservation()
     T = parameters("Reference temperature [K]", "Temperature of the model")
     rule = _effective_rule(stack, parameters)
 
     # Who is where ---------------------------------------------------------------------
-    pore = _phase_in(definition, stack.pores, "the pores")
+    pore = stack.pores
+    check_scales(definition, stack.resolution)
     layers = [Domain(name, coordinate("x", name)) for name in stack.layers]
-    cell = Domain.union(stack.pores.name, "x", *layers)
-    placed = {pore}
-    for region in stack.spheres:
-        placed.add(_phase_in(definition, region, "which are spheres"))
-    for region in stack.shells:
-        placed.add(_phase_in(definition, region, "which is a shell"))
-    others = [phase.name for phase in definition.phases if phase not in placed]
-    if others:
-        msg = f"PorousStack has no place for the phases {others}"
-        raise ValueError(msg)
+    cell = Domain.union("stack", "x", *layers)
     if definition.terminals is None:
         msg = (
-            "A PorousStack needs terminals, such as terminals=(graphite[e], "
+            "A stack of layers needs terminals, such as terminals=(graphite[e], "
             "nmc[e]): the species through which the current enters and leaves"
         )
         raise ValueError(msg)
     built._default_name = " | ".join(
-        str(_phase_in(definition, region, "")) if region else name
-        for name, region in ((name, stack.region_in(name)) for name in stack.layers)
+        str(stack.spheres_in(name) or name) for name in stack.layers
     )
 
     # The phase of the pores: an occupancy and a potential along the stack --------
@@ -237,10 +219,10 @@ def build_porous_stack(built) -> None:
     # The particles of each layer ---------------------------------------------------
     solids: dict[Phase, _Solid] = {}
     for index, (name, layer) in enumerate(zip(stack.layers, layers, strict=True)):
-        region = stack.region_in(name)
-        if region is None:
+        phase = stack.spheres_in(name)
+        if phase is None:
             continue
-        phase = _phase_in(definition, region, "which are spheres")
+        particles = f"{phase.name} particle"
         laws = definition.laws(phase)
         (guest,) = laws.unknowns.compositions
         if _moved_by(laws, guest, LatticeDiffusion) is None:
@@ -257,22 +239,16 @@ def build_porous_stack(built) -> None:
                 "conducts,"
             )
         carrier = conductions[0].carrier
-        if carrier not in stack.uniform_in_particle:
-            raise not_built(
-                f"A potential of {carrier} that varies within each particle of "
-                f"{phase.name!r} (give {carrier} in uniform_in_particle for one "
-                "that only varies along the stack)"
-            )
         mixing = mixing_function(laws, parameters, T)
-        particle = Domain.particle(region.name, coordinate("r", region.name), layer)
+        particle = Domain.particle(particles, coordinate("r", particles), layer)
         Layer = title(name)
         volume_fraction = parameters(
             f"{Layer} active material volume fraction",
-            f"Fraction of the volume of the {name} that {region} fill",
+            f"Fraction of the volume of the {name} that {phase} fills",
         )
         radius = parameters(
-            f"{title(region.name)} radius [m]",
-            f"Radius of the spheres that represent {region}",
+            f"{title(particles)} radius [m]",
+            f"Radius of the spheres as which {phase} is resolved",
         )
         solids[phase] = _Solid(
             phase=phase,
@@ -297,11 +273,10 @@ def build_porous_stack(built) -> None:
 
     # The shells on the particles ---------------------------------------------------
     shells: dict[Phase, _Shell] = {}
-    for region, on in stack.shells.items():
-        phase = _phase_in(definition, region, "which is a shell")
-        solid = solids[_phase_in(definition, on, "which are spheres")]
+    for phase, on in stack.shells.items():
+        solid = solids[on]
         shells[phase] = solid.shell = _shell(
-            definition.laws(phase), region, solid, parameters, T
+            definition.laws(phase), solid, parameters, T
         )
 
     # What a reaction may make and use: the species with a balance, those that
@@ -344,7 +319,8 @@ def build_porous_stack(built) -> None:
         reaction: _where(reaction, solids, pore) for reaction in definition.reactions
     }
     built.placements = {
-        reaction: _placement(solid, side) for reaction, (solid, side) in where.items()
+        reaction: _placement(solid, side, pore)
+        for reaction, (solid, side) in where.items()
     }
     for reaction, (solid, side) in where.items():
         resolved = definition.laws(reaction)
@@ -585,9 +561,9 @@ def build_porous_stack(built) -> None:
             f"{title(name)} porosity",
             f"Fraction of the volume of the {name} that {pore} fills"
             + (
-                f", with {stack.shell_on(stack.region_in(name))} at its initial "
+                f", with {stack.shell_on(stack.spheres_in(name))} at its initial "
                 "thickness"
-                if stack.region_in(name) in stack.shells.values()
+                if stack.spheres_in(name) in stack.shells.values()
                 else ""
             ),
         )
@@ -747,7 +723,7 @@ def build_porous_stack(built) -> None:
         }
     for phase, shell in shells.items():
         geometry, layer = shell.geometry, shell.solid.layer
-        Phase_, Region_ = title(phase.name), title(shell.region.name)
+        Phase_ = title(phase.name)
         occupancy = f"occupancy of {shell.ion}"
         c_tot = shell.site_concentration
         built.events += [
@@ -777,10 +753,10 @@ def build_porous_stack(built) -> None:
             f"{Phase_} electrostatic potential [V]": shell.phi,
             f"{Phase_} electrostatic potential at inner face [V]": shell.phi_inner,
             f"{Phase_} electrostatic potential at outer face [V]": shell.phi_outer,
-            f"{Region_} thickness [m]": shell.thickness,
-            f"X-averaged {Region_} thickness [m]": pybamm.x_average(shell.thickness),
-            f"{Region_} growth rate [m.s-1]": built.rhs[shell.thickness],
-            f"{Region_} outer-face specific area [m-1]": geometry.outer_specific_area,
+            f"{Phase_} thickness [m]": shell.thickness,
+            f"X-averaged {Phase_} thickness [m]": pybamm.x_average(shell.thickness),
+            f"{Phase_} growth rate [m.s-1]": built.rhs[shell.thickness],
+            f"{Phase_} outer-face specific area [m-1]": geometry.outer_specific_area,
             f"{Phase_} volume fraction": geometry.volume_fraction,
             f"Total {shell.ion} in {phase} [mol]": conservation[
                 phase.name, shell.domain
@@ -806,7 +782,7 @@ def build_porous_stack(built) -> None:
             f"{title(name)} thickness [m]", f"Thickness of the {name}"
         )
         built._geometry |= layer.geometry(start, start + thickness)
-        with_particles = stack.region_in(name) is not None
+        with_particles = stack.spheres_in(name) is not None
         built._var_pts[layer.coordinate] = (
             POINTS_ELECTRODE if with_particles else POINTS_SEPARATOR
         )
@@ -839,9 +815,7 @@ def _sum(terms: list):
     return total
 
 
-def _shell(
-    laws: ResolvedPhase, region: Region, solid: _Solid, parameters: Parameters, T
-) -> _Shell:
+def _shell(laws: ResolvedPhase, solid: _Solid, parameters: Parameters, T) -> _Shell:
     """The unknowns of the phase of the shells on the particles of a layer."""
     phase = laws.phase
     (ion,) = laws.unknowns.compositions
@@ -868,18 +842,17 @@ def _shell(
     # PyBaMM takes a field of a layer onto the domains of its particles only,
     # which it knows by their names
     domain = Shell.coordinate_domain(
-        f"{on} {region.name}", coordinate("xi", region.name), parent=solid.layer
+        f"{on} {phase.name}", coordinate("xi", phase.name), parent=solid.layer
     )
     mixing = mixing_function(laws, parameters, T)
     y = constitutive.occupancy(f"{Name} occupancy of {ion}", mixing, domain)
     thickness_initial = parameters(
-        f"Initial {region.name} thickness [m]",
-        f"Thickness of {region} on {solid.particle.name} at first",
+        f"Initial {phase.name} thickness [m]",
+        f"Thickness of the shells of {phase} on {solid.particle.name} at first",
     )
     return _Shell(
         phase=phase,
         laws=laws,
-        region=region,
         solid=solid,
         domain=domain,
         ion=ion,
@@ -893,7 +866,7 @@ def _shell(
         # nanometres: without a scale the tolerances of the solver would not
         # see it
         thickness=solid.layer.variable(
-            f"{title(region.name)} thickness [m]", scale=thickness_initial
+            f"{title(phase.name)} thickness [m]", scale=thickness_initial
         ),
         thickness_initial=thickness_initial,
     )
@@ -932,11 +905,12 @@ def _where(reaction: Reaction, solids: dict, pore: Phase) -> tuple[_Solid, str]:
     raise ValueError(msg)
 
 
-def _placement(solid: _Solid, side: str) -> str:
+def _placement(solid: _Solid, side: str, pore: Phase) -> str:
     """Where a reaction takes place, in words."""
     if side == "surface":
-        return f"on the surface of {solid.particle.name}"
-    return f"on the {side} face of {solid.shell.region}"
+        return f"where {solid.phase} meets {pore}: the surface of its spheres"
+    other = solid.phase if side == "inner" else pore
+    return f"where {solid.shell.phase} meets {other}: the {side} face of its shells"
 
 
 def _terminal(terminal, solids: dict, n_layers: int) -> tuple[_Solid, str]:
@@ -969,7 +943,7 @@ def _potentials_at_rest(definition, phases: dict, reference: Phase, T, parameter
     kinetics = {r: definition.laws(r).laws.kinetics for r in definition.reactions}
     ordered = [r for r in kinetics if isinstance(kinetics[r], AtEquilibrium)]
     ordered += [
-        r for r in kinetics if not isinstance(kinetics[r], AtEquilibrium | OneWay)
+        r for r in kinetics if not isinstance(kinetics[r], AtEquilibrium | ForwardOnly)
     ]
     for reaction in ordered:
         activities = {

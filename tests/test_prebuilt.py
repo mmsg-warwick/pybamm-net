@@ -18,8 +18,8 @@ POINTS = {
     "x_negative_electrode": 20,
     "x_separator": 10,
     "x_positive_electrode": 20,
-    "r_negative_particle": 20,
-    "r_positive_particle": 20,
+    "r_graphite_particle": 20,
+    "r_NMC_particle": 20,
 }
 
 
@@ -74,8 +74,18 @@ def test_cell_with_sei_is_the_cell_with_a_layer_added(cell, with_sei):
     assert set(cell.phases) < set(with_sei.phases)
     assert cells.positive_intercalation in with_sei.reactions
     assert cells.negative_intercalation not in with_sei.reactions
-    assert with_sei.placements[cells.formation] == "on the outer face of SEI"
-    assert with_sei.representation.shells == {cells.layer: cells.negative_particle}
+    assert with_sei.placements[cells.formation] == (
+        "where SEI meets electrolyte: the outer face of its shells"
+    )
+    # the layer is one more phase of the negative electrode, in shells; the
+    # rest of the geometry and of the scale separation is the same
+    assert (
+        with_sei.definition.geometry.layers[1:] == cell.definition.geometry.layers[1:]
+    )
+    resolution = with_sei.representation.resolution
+    assert resolution == cell.representation.resolution | cells.SEI_RESOLUTION
+    assert with_sei.shape.shells == {cells.sei: cells.graphite}
+    assert cell.shape.shells == {}
     assert cell.name == "full cell"
     assert with_sei.name == "full cell with SEI"
 
@@ -96,7 +106,7 @@ def test_layer_starts_where_its_parameter_set_says(with_sei):
             rest[f"{reaction} overpotential [V]"].entries, 0, atol=1e-9
         )
     np.testing.assert_allclose(
-        rest["Formation overpotential [V]"].entries, -6 * R * 298.15 / F, atol=1e-9
+        rest["Formation overpotential [V]"].entries, 6 * R * 298.15 / F, atol=1e-9
     )
     # the layer is at the potential of the electrolyte
     np.testing.assert_allclose(
@@ -121,8 +131,8 @@ def test_cell_with_sei_is_the_one_assembled_by_hand(with_sei, name):
             "x_negative_electrode": 8,
             "x_separator": 4,
             "x_positive_electrode": 8,
-            "r_negative_particle": 10,
-            "r_positive_particle": 10,
+            "r_graphite_particle": 10,
+            "r_NMC_particle": 10,
             "xi_SEI": 10,
         },
         solver=pybamm.IDAKLUSolver(rtol=1e-10, atol=1e-12),
@@ -278,7 +288,7 @@ def test_dfn_parameters_take_other_values(cell):
 
 
 def test_only_a_dfn_has_dfn_parameters(cell, with_sei):
-    with pytest.raises(ValueError, match="not a PorousStack without shells"):
+    with pytest.raises(ValueError, match="not a Multiscale model without shells"):
         net.dfn_parameter_values(with_sei)
     values = cell.default_parameter_values
     values["Negative intercalation charge-transfer coefficient [-]"] = 0.3

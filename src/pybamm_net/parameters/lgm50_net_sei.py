@@ -82,8 +82,9 @@ def get_parameter_values():
     # e-|SEI >> e-|graphite, at equilibrium where intercalation at the inner
     # face is; the electrons of the layer are as many as its ions
     electron_transfer = inner + 2 * f_sei - f_graphite
-    # SEI product >> Li+|electrolyte + solvent|electrolyte + e-|SEI
-    formation = FORMATION_AFFINITY - (f_e + f_solvent + f_sei)
+    # Li+|electrolyte + solvent|electrolyte + e-|SEI >> SEI product, which
+    # runs this way only
+    formation = (f_e + f_solvent + f_sei) - FORMATION_AFFINITY
 
     return values | {
         # SEI
@@ -109,7 +110,7 @@ def get_parameter_values():
         "Ion transfer exchange-current density [A.m-2]": j0,
         "Ion transfer dimensionless reaction Gibbs energy [-]": float(ion_transfer),
         "Ion transfer charge-transfer coefficient [-]": 0.5,
-        # SEI product >> Li+|electrolyte + solvent|electrolyte + e-|SEI
+        # Li+|electrolyte + solvent|electrolyte + e-|SEI >> SEI product
         "Formation exchange-current density [A.m-2]": 1e-4 * j0,
         "Formation dimensionless reaction Gibbs energy [-]": float(formation),
         "Formation charge-transfer coefficient [-]": 0.5,

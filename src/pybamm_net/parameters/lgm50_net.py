@@ -71,7 +71,7 @@ def get_parameter_values():
         "Upper voltage cut-off [V]": 4.4,
         "Reference temperature [K]": 298.15,
         # negative electrode
-        "Negative particle radius [m]": 5.86e-6,
+        "Graphite particle radius [m]": 5.86e-6,
         "Negative electrode porosity": 0.25,
         "Negative electrode active material volume fraction": 0.75,
         "Negative electrode Bruggeman coefficient (electrolyte)": 1.5,
@@ -95,7 +95,7 @@ def get_parameter_values():
         "Separator porosity": 0.47,
         "Separator Bruggeman coefficient (electrolyte)": 1.5,
         # positive electrode
-        "Positive particle radius [m]": 5.22e-6,
+        "NMC particle radius [m]": 5.22e-6,
         "Positive electrode porosity": 0.335,
         "Positive electrode active material volume fraction": 0.665,
         "Positive electrode Bruggeman coefficient (electrolyte)": 1.5,

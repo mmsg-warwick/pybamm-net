@@ -1,7 +1,7 @@
 """Cells that are ready to solve: a model with its parameters.
 
-Each is written with the blocks that any model is written with: regions,
-species, phases, reactions, laws and a representation. They are examples of
+Each is written with the blocks that any model is written with: species,
+phases, layers, reactions, laws and a scale separation. They are examples of
 how to do it as much as models to use, and their blocks are here to build
 other models with.
 """
@@ -16,30 +16,25 @@ from ..definition import (
     Defaults,
     Electroneutral,
     Equilibrium,
+    ForwardOnly,
     Immobile,
     Incompressible,
     LatticeDiffusion,
     LatticeGas,
-    OneWay,
     Phase,
     PhaseLaws,
+    PorousLayer,
     Reaction,
     ReactionLaws,
     RedlichKister,
-    Region,
     SolvationMixture,
     Species,
+    Stack,
     TwoCarrierTransport,
     VolumeConserving,
 )
 from ..parameters import lgm50_net, lgm50_net_sei
-from ..representation import PorousStack
-
-# Where things are
-negative_particle = Region("negative particle")
-positive_particle = Region("positive particle")
-pores = Region("pores")
-layer = Region("SEI")
+from ..representation import EffectiveMedium, Multiscale, Shells, Spheres
 
 # What there is
 lattice = Species("lattice", charge=1)
@@ -50,10 +45,28 @@ Li_ion = Species("Li+", charge=1)
 anion = Species("anion", charge=-1)
 product = Species("SEI product")
 
-graphite = Phase("graphite", negative_particle, [lattice, Li, e])
-nmc = Phase("NMC", positive_particle, [lattice, Li, e])
-electrolyte = Phase("electrolyte", pores, [solvent, Li_ion, anion])
-sei = Phase("SEI", layer, [product, Li_ion, e])
+graphite = Phase("graphite", [lattice, Li, e])
+nmc = Phase("NMC", [lattice, Li, e])
+electrolyte = Phase("electrolyte", [solvent, Li_ion, anion])
+sei = Phase("SEI", [product, Li_ion, e])
+
+# Where it is: three layers, each a mixture of phases. Two phases in a layer
+# meet; with the SEI the negative electrode has three, and the SEI is between
+# the other two.
+separator = PorousLayer("separator", [electrolyte])
+positive = PorousLayer("positive electrode", [nmc, electrolyte])
+CELL_GEOMETRY = Stack(
+    PorousLayer("negative electrode", [graphite, electrolyte]), separator, positive
+)
+SEI_GEOMETRY = Stack(
+    PorousLayer(
+        "negative electrode",
+        [graphite, sei, electrolyte],
+        interfaces=[(graphite, sei), (sei, electrolyte)],
+    ),
+    separator,
+    positive,
+)
 
 # What happens, without a layer
 negative_intercalation = Reaction(
@@ -63,19 +76,30 @@ positive_intercalation = Reaction(
     "positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e]
 )
 
-# and with one: intercalation at its inner face, the electrons that it takes
-# from the particle, the ions that it gives to the electrolyte, and what makes
-# it, written as the product dissolving
+# and with one: intercalation where it meets the particle, the electrons that
+# it takes from the particle, the ions that it gives to the electrolyte, and
+# what makes it, which runs one way and is written that way
 sei_intercalation = Reaction(
     "SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e]
 )
 electron_transfer = Reaction("electron transfer", sei[e] >> graphite[e])
 ion_transfer = Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
 formation = Reaction(
-    "formation", sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e]
+    "formation", electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product]
 )
 
-LAYERS = ("negative electrode", "separator", "positive electrode")
+#: How the phases of the cell are resolved, and the scale on which each of
+#: their species moves: lithium within a particle, electrons through the
+#: electrode, the ions of the electrolyte through the stack.
+CELL_RESOLUTION = {
+    graphite: Spheres(micro=[Li], macro=[e]),
+    nmc: Spheres(micro=[Li], macro=[e]),
+    electrolyte: EffectiveMedium(macro=[Li_ion, anion]),
+}
+#: What the layer adds: shells on the spheres of graphite, across which its
+#: two carriers move.
+SEI_RESOLUTION = {sei: Shells(micro=[Li_ion, e])}
+
 DEFAULTS = Defaults(
     mechanics=Incompressible(),
     charge=Electroneutral(),
@@ -112,23 +136,8 @@ SEI_LAWS = {
         transport=[TwoCarrierTransport(Li_ion, e), Immobile(product)],
     ),
     electron_transfer: ReactionLaws(kinetics=Equilibrium()),
-    formation: ReactionLaws(kinetics=OneWay(ButlerVolmer(), "backward")),
+    formation: ReactionLaws(kinetics=ForwardOnly(ButlerVolmer())),
 }
-
-
-def stack(**shells) -> PorousStack:
-    """The representation of the two cells: two porous electrodes of spheres
-    and a separator, with electrons at one potential within a particle."""
-    return PorousStack(
-        layers=LAYERS,
-        pores=pores,
-        spheres={
-            negative_particle: "negative electrode",
-            positive_particle: "positive electrode",
-        },
-        uniform_in_particle=[e],
-        **shells,
-    )
 
 
 class FullCell(Model):
@@ -152,10 +161,10 @@ class FullCell(Model):
 
     def __init__(self, name: str = "full cell"):
         super().__init__(
-            phases=[graphite, nmc, electrolyte],
+            geometry=CELL_GEOMETRY,
             reactions=[negative_intercalation, positive_intercalation],
             constitutive=Constitutive(CELL_LAWS, defaults=DEFAULTS),
-            representation=stack(),
+            representation=Multiscale(CELL_RESOLUTION),
             terminals=(graphite[e], nmc[e]),
             name=name,
             default_parameter_values=pybamm.ParameterValues(
@@ -173,10 +182,12 @@ class FullCellWithSEI(Model):
     and electrons on the lattice of its product. Four reactions take the place
     of intercalation into graphite:
 
-    * intercalation at the inner face, from the particle into the layer;
-    * electron transfer at the inner face, at equilibrium;
-    * ion transfer at the outer face, from the layer into the electrolyte;
-    * formation at the outer face, which makes the product from an ion, a
+    * intercalation where the layer meets the particle, from the particle
+      into the layer;
+    * electron transfer there too, at equilibrium;
+    * ion transfer where the layer meets the pores, from the layer into the
+      electrolyte;
+    * formation there too, which makes the product from an ion, a
       molecule of solvent and an electron, and does not reverse.
 
     The layer grows by the volume of the product that is made, and the pores
@@ -187,7 +198,7 @@ class FullCellWithSEI(Model):
 
     def __init__(self, name: str = "full cell with SEI"):
         super().__init__(
-            phases=[graphite, nmc, electrolyte, sei],
+            geometry=SEI_GEOMETRY,
             reactions=[
                 sei_intercalation,
                 electron_transfer,
@@ -196,7 +207,7 @@ class FullCellWithSEI(Model):
                 positive_intercalation,
             ],
             constitutive=Constitutive(CELL_LAWS | SEI_LAWS, defaults=DEFAULTS),
-            representation=stack(shells={layer: negative_particle}),
+            representation=Multiscale(CELL_RESOLUTION | SEI_RESOLUTION),
             terminals=(graphite[e], nmc[e]),
             name=name,
             default_parameter_values=pybamm.ParameterValues(

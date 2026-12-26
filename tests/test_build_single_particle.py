@@ -12,7 +12,6 @@ from pybamm_net.geometry import Domain
 from pybamm_net.reactions import butler_volmer
 from pybamm_net.species import Balance, Conservation, Exchange
 
-PARTICLES, PORES = net.Region("negative particle"), net.Region("pores")
 LATTICE = net.Species("lattice", charge=1)
 LI = net.Species("Li")
 E = net.Species("e-", charge=-1)
@@ -20,8 +19,8 @@ SOLVENT = net.Species("solvent")
 LI_ION = net.Species("Li+", charge=1)
 ANION = net.Species("anion", charge=-1)
 
-GRAPHITE = net.Phase("graphite", PARTICLES, [LATTICE, LI, E])
-ELECTROLYTE = net.Phase("electrolyte", PORES, [SOLVENT, LI_ION, ANION])
+GRAPHITE = net.Phase("graphite", [LATTICE, LI, E])
+ELECTROLYTE = net.Phase("electrolyte", [SOLVENT, LI_ION, ANION])
 ANODIC = net.Reaction(
     "intercalation", GRAPHITE[LI] >> ELECTROLYTE[LI_ION] + GRAPHITE[E]
 )
@@ -42,7 +41,8 @@ DEFAULTS = net.Defaults(
     kinetics=net.ButlerVolmer(),
     volume=net.VolumeConserving(),
 )
-REPRESENTATION = net.SingleParticle(sphere=PARTICLES, reservoir=PORES)
+GEOMETRY = net.Stack(net.PorousLayer("electrode", [GRAPHITE, ELECTROLYTE]))
+REPRESENTATION = net.SingleParticle(sphere=GRAPHITE, reservoir=ELECTROLYTE)
 
 T, BETA, C_MAX, D_0, VOLTAGE = 298.15, 1.5, 3e4, 1e-14, 0.15
 KAPPA, C_E, C_TOT = 4.0, 1000.0, 16910.0
@@ -61,7 +61,7 @@ VALUES = {
     "Intercalation exchange-current density [A.m-2]": J_0,
     "Intercalation charge-transfer coefficient [-]": ALPHA,
     "Initial concentration in graphite [mol.m-3]": Y_0 * C_MAX,
-    "Negative particle radius [m]": RADIUS,
+    "Graphite particle radius [m]": RADIUS,
 }
 TIMES = np.linspace(0, 3600, 13)
 
@@ -69,7 +69,7 @@ TIMES = np.linspace(0, 3600, 13)
 def particle(reaction=ANODIC, laws=None, representation=REPRESENTATION, **options):
     stated = {GRAPHITE: GRAPHITE_LAWS, ELECTROLYTE: ELECTROLYTE_LAWS}
     return net.Model(
-        phases=[GRAPHITE, ELECTROLYTE],
+        geometry=GEOMETRY,
         reactions=[reaction],
         constitutive=net.Constitutive(stated | (laws or {}), defaults=DEFAULTS),
         representation=representation,
@@ -270,7 +270,7 @@ def test_parameters_are_named_from_the_definition(built):
     assert set(built.parameter_descriptions) == set(VALUES)
     # the radius is a parameter of the geometry, not of the equations
     needed = {parameter.name for parameter in built.parameters}
-    assert needed | {"Negative particle radius [m]"} == set(VALUES)
+    assert needed | {"Graphite particle radius [m]"} == set(VALUES)
 
 
 def test_parameters_of_a_reaction_state_its_equation(built):
@@ -295,18 +295,17 @@ def test_parameters_of_a_reaction_state_its_equation(built):
 
 
 def test_names_follow_the_names_of_the_definition():
-    particles, around = net.Region("NMC grains"), net.Region("bath")
-    nmc = net.Phase("NMC", particles, [LATTICE, LI, E])
-    bath = net.Phase("bath", around, [SOLVENT, LI_ION, ANION])
+    nmc = net.Phase("NMC", [LATTICE, LI, E])
+    bath = net.Phase("bath", [SOLVENT, LI_ION, ANION])
     reaction = net.Reaction("insertion", nmc[LI] >> bath[LI_ION] + nmc[E])
     laws = net.Constitutive(
         {nmc: GRAPHITE_LAWS, bath: ELECTROLYTE_LAWS}, defaults=DEFAULTS
     )
     built = net.Model(
-        phases=[nmc, bath],
+        geometry=net.Stack(net.PorousLayer("grains", [nmc, bath])),
         reactions=[reaction],
         constitutive=laws,
-        representation=net.SingleParticle(sphere=particles, reservoir=around),
+        representation=net.SingleParticle(sphere=nmc, reservoir=bath),
     )
     assert {
         "NMC lattice-gas interaction parameter [-]",
@@ -314,7 +313,7 @@ def test_names_follow_the_names_of_the_definition():
         "Initial concentration in bath [mol.m-3]",
         "Bath solvation number [-]",
         "Insertion exchange-current density [A.m-2]",
-        "NMC grains radius [m]",
+        "NMC particle radius [m]",
     } <= set(built.parameter_descriptions)
     assert "NMC surface occupancy of Li" in built.variables
     values = {
@@ -354,23 +353,23 @@ def test_a_parameter_has_one_meaning():
 
 
 def test_representation_is_checked():
-    with pytest.raises(TypeError, match="needs Regions"):
-        net.SingleParticle(sphere="particles", reservoir=PORES)
-    with pytest.raises(ValueError, match="two different regions"):
-        net.SingleParticle(sphere=PORES, reservoir=PORES)
+    with pytest.raises(TypeError, match="needs Phases"):
+        net.SingleParticle(sphere="particles", reservoir=ELECTROLYTE)
+    with pytest.raises(ValueError, match="two different phases"):
+        net.SingleParticle(sphere=ELECTROLYTE, reservoir=ELECTROLYTE)
     with pytest.raises(TypeError, match="Cannot build a model for"):
         particle(representation="a sphere")
     with pytest.raises(TypeError, match="missing 1 required positional argument"):
-        net.Model([GRAPHITE], [], net.Constitutive({}))
+        net.Model(GEOMETRY, [], net.Constitutive({}))
     elsewhere = net.SingleParticle(
-        sphere=net.Region("positive particle"), reservoir=PORES
+        sphere=net.Phase("NMC", [LATTICE, LI, E]), reservoir=ELECTROLYTE
     )
-    with pytest.raises(ValueError, match="no phase in region 'positive particle'"):
+    with pytest.raises(ValueError, match="a geometry of 'NMC' and 'electrolyte' alone"):
         particle(representation=elsewhere)
 
 
 def test_a_third_phase_has_no_place():
-    layer = net.Phase("SEI", net.Region("SEI"), [LATTICE, LI_ION, E])
+    layer = net.Phase("SEI", [LATTICE, LI_ION, E])
     laws = net.PhaseLaws(
         mixing=net.LatticeGas(LI_ION, LATTICE),
         transport=[net.TwoCarrierTransport(LI_ION, E), net.Immobile(LATTICE)],
@@ -379,10 +378,15 @@ def test_a_third_phase_has_no_place():
         {GRAPHITE: GRAPHITE_LAWS, ELECTROLYTE: ELECTROLYTE_LAWS, layer: laws},
         defaults=DEFAULTS,
     )
-    with pytest.raises(ValueError, match=r"no place for the phases \['SEI'\]"):
-        net.Model(
-            [GRAPHITE, ELECTROLYTE, layer], [ANODIC], constitutive_laws, REPRESENTATION
+    covered = net.Stack(
+        net.PorousLayer(
+            "electrode",
+            [GRAPHITE, layer, ELECTROLYTE],
+            interfaces=[(GRAPHITE, ELECTROLYTE), (GRAPHITE, layer)],
         )
+    )
+    with pytest.raises(ValueError, match="alone, which meet; it has graphite, SEI"):
+        net.Model(covered, [ANODIC], constitutive_laws, REPRESENTATION)
 
 
 def test_measured_mixing_is_a_free_energy_of_mixing(solution):
@@ -415,20 +419,25 @@ def test_measured_mixing_is_a_free_energy_of_mixing(solution):
 
 
 def test_a_reaction_may_run_one_way(solution):
-    """Here the potential drives the reaction forwards. Let run forwards
-    alone, it starts as the one that runs both ways; let run backwards alone,
-    it does not run."""
+    """Here the potential drives the anodic reaction. Written that way and
+    let run forwards only, it starts as the one that runs both ways; written
+    the other way, forwards is against the driving force and it does not
+    run."""
 
-    def one_way(direction):
-        kinetics = net.OneWay(net.ButlerVolmer(), direction)
-        return solve(particle(laws={ANODIC: net.ReactionLaws(kinetics=kinetics)}))
+    def forward_only(reaction, values=None):
+        laws = net.ReactionLaws(kinetics=net.ForwardOnly(net.ButlerVolmer()))
+        return solve(particle(reaction, laws={reaction: laws}), values)
 
     current = "Intercalation current density [A.m-2]"
     both_ways = solution[current].entries
-    forwards = one_way("forward")[current].entries
+    forwards = forward_only(ANODIC)[current].entries
     assert forwards[0] == pytest.approx(both_ways[0], rel=1e-9)
     assert np.all(forwards > 0)
-    backwards = one_way("backward")
+    turned = {
+        "Intercalation dimensionless reaction Gibbs energy [-]": -DELTA_G,
+        "Intercalation charge-transfer coefficient [-]": 1 - ALPHA,
+    }
+    backwards = forward_only(CATHODIC, turned)
     assert np.abs(backwards[current].entries).max() < 1e-12 * both_ways[0]
     np.testing.assert_allclose(
         backwards["Graphite mean occupancy of Li"].entries, Y_0, rtol=1e-9
@@ -459,7 +468,7 @@ def test_what_is_not_implemented_says_so():
 def test_what_is_missing_is_reported_before_anything_is_built():
     with pytest.raises(net.IncompleteModelError, match="graphite: no law of mixing"):
         net.Model(
-            [GRAPHITE, ELECTROLYTE],
+            GEOMETRY,
             [ANODIC],
             net.Constitutive({ELECTROLYTE: ELECTROLYTE_LAWS}, defaults=DEFAULTS),
             REPRESENTATION,
@@ -478,15 +487,15 @@ def test_a_model_prints_its_definition_and_its_representation(built):
     )
     assert printed.endswith(
         "Representation\n\n"
-        "SingleParticle: negative particle is a sphere, in a reservoir of pores\n\n"
+        "SingleParticle: graphite is a sphere, in a reservoir of electrolyte\n\n"
         "Where the reactions take place\n\n"
-        "intercalation: on the surface of negative particle"
+        "intercalation: where graphite meets electrolyte: the surface of the sphere"
     )
 
 
 def test_a_definition_can_be_used_for_a_model(solution):
     definition = net.Definition(
-        [GRAPHITE, ELECTROLYTE],
+        GEOMETRY,
         [ANODIC],
         net.Constitutive(
             {GRAPHITE: GRAPHITE_LAWS, ELECTROLYTE: ELECTROLYTE_LAWS}, defaults=DEFAULTS

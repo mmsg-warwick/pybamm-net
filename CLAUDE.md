@@ -17,16 +17,20 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   test reference, the figures of the paper are not supported, and the paper
   repository will not install the library.
 - The API: the formulation of a model is data, in pybamm_net.definition
-  (regions, species, phases, reactions, laws by slot) and
-  pybamm_net.representation, and must not import PyBaMM. net.Model takes it
+  (species, phases, reactions, laws by slot, and the geometry: layers, the
+  phases mixed in each and which of them meet) and pybamm_net.representation
+  (the scale separation), and must not import PyBaMM. net.Model takes it
   and is a PyBaMM model, built when it is made (pybamm_net.builder).
   net.FullCell() and net.FullCellWithSEI() are the prebuilt cells
-  (pybamm_net.prebuilt), with the parameter sets LGM50_NET and LGM50_NET_SEI.
+  (pybamm_net.prebuilt), thin subclasses of net.Model that only pass it
+  data, with the parameter sets LGM50_NET and LGM50_NET_SEI.
 - State: on branch api-redesign, the redesign (step 14 of the brief) is
-  complete through 14f: the old API (the monolithic cells of package
-  assembly, GrowthLimitedSEI, the Chen2020 sets, measured transport) is
-  removed. FullCell and FullCellWithSEI are now thin subclasses of net.Model
-  that only pass it data.
+  complete through 14h: 14g (ForwardOnly) and 14h (net.Stack, BulkLayer,
+  PorousLayer with stated interfaces, phases without regions; net.Multiscale
+  with Spheres, Shells, EffectiveMedium). Not built yet: bulk layers, blends (two phases of spheres in a
+  layer), a macroscale in more than one dimension. In 14f the old API (the
+  monolithic cells of package assembly, GrowthLimitedSEI, the Chen2020 sets,
+  measured transport) was removed.
 - Checks that stand in for the paper code: conservation; PyBaMM's DFN through
   net.dfn_parameter_values; solutions of v0.1.0 in tests/data/reference.npz
   (regenerating them needs v0.1.0, see tests/data/generate_reference.py).
@@ -62,8 +66,13 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   reference diffusivity, charge mobility, solvation number), with PyBaMM's
   name where the parameter is exactly PyBaMM's. model.describe_parameters()
   lists them.
-- Reactions are written in the anodic direction, and the sign of a reaction
-  Gibbs energy follows the way its reaction is written.
+- A reaction that runs both ways is written in the anodic direction; one
+  that runs one way only (ForwardOnly) is written the way it runs. The sign
+  of a reaction Gibbs energy, of its rate and of its current density follows
+  the way the reaction is written.
+- Geometry: the definition says which phases meet and never "inner" or
+  "outer": a face is known by its neighbour. Which species moves on which
+  scale is specified, never assumed (decided Dec 26, 2026).
 - Thermodynamic consistency: no measured transport laws. An open-circuit
   potential is taken as a law of mixing (MeasuredMixing); a measured
   diffusivity or conductivity is not taken.

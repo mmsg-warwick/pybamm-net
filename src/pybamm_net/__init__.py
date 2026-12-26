@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 from .builder import Model
 from .definition import (
+    BulkLayer,
     ButlerVolmer,
     Conduction,
     Constitutive,
@@ -11,27 +12,35 @@ from .definition import (
     Definition,
     Electroneutral,
     Equilibrium,
+    ForwardOnly,
     Immobile,
     IncompleteModelError,
     Incompressible,
     LatticeDiffusion,
     LatticeGas,
     MeasuredMixing,
-    OneWay,
     Phase,
     PhaseLaws,
+    PorousLayer,
     Reaction,
     ReactionLaws,
     RedlichKister,
-    Region,
     SolvationMixture,
     Species,
+    Stack,
     TwoCarrierTransport,
     VolumeConserving,
 )
 from .entry_point import EntryPoints
 from .prebuilt import FullCell, FullCellWithSEI, dfn_parameter_values
-from .representation import Bruggeman, PorousStack, SingleParticle
+from .representation import (
+    Bruggeman,
+    EffectiveMedium,
+    Multiscale,
+    Shells,
+    SingleParticle,
+    Spheres,
+)
 
 __version__ = version("pybamm-net")
 
@@ -43,13 +52,16 @@ parameter_sets = EntryPoints("parameter_sets")
 
 __all__ = [
     "Bruggeman",
+    "BulkLayer",
     "ButlerVolmer",
     "Conduction",
     "Constitutive",
     "Defaults",
     "Definition",
+    "EffectiveMedium",
     "Electroneutral",
     "Equilibrium",
+    "ForwardOnly",
     "FullCell",
     "FullCellWithSEI",
     "Immobile",
@@ -59,17 +71,19 @@ __all__ = [
     "LatticeGas",
     "MeasuredMixing",
     "Model",
-    "OneWay",
+    "Multiscale",
     "Phase",
     "PhaseLaws",
-    "PorousStack",
+    "PorousLayer",
     "Reaction",
     "ReactionLaws",
     "RedlichKister",
-    "Region",
+    "Shells",
     "SingleParticle",
     "SolvationMixture",
     "Species",
+    "Spheres",
+    "Stack",
     "TwoCarrierTransport",
     "VolumeConserving",
     "__version__",

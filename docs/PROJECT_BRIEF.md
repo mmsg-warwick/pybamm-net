@@ -95,9 +95,9 @@ This section is the target of the redesign of the user-facing API. It is not imp
 
 So a user makes one object. `net.Model(phases=, reactions=, constitutive=, representation=)` is a PyBaMM model, with its equations derived when it is made. There is no separate build step: one was written in step 14c (`model.build(representation)`) and removed after review. The formulation is still an object of its own, `model.definition`, a `net.Definition`, which can also be made directly to look at a formulation without a representation or to use it for several (`net.Model.from_definition`).
 
-**Definition and representation.** A definition is independent of the scale at which the geometry is resolved, so that the same definition could later be solved on a resolved 3D geometry. Nothing in the definition mentions scales or volume fractions. Everything that belongs to the homogenised picture is in the representation, of which only one is implemented: the 1D stack of porous layers with spherical particles.
+**Definition and representation.** A definition is independent of the scale at which the geometry is resolved, so that the same definition could later be solved on a resolved 3D geometry. Nothing in the definition mentions scales or volume fractions. Everything that belongs to the homogenised picture is in the representation, of which only one is implemented: the 1D stack of porous layers with spherical particles. See "Geometry and scales" below for how this is to be laid out (decided Dec 26, 2026): the geometry is the layers and the phases mixed in them, and the scale separation is a statement of its own.
 
-**The six steps.**
+**The six steps** (as first decided; their order and the first of them change with "Geometry and scales" below).
 
 1. **Regions.** The places that exist (negative particles, positive particles, pores, a layer), with no shape, size or scale.
 2. **Species and phases.** A phase is the set of species that share a region. Every species is declared, including immobile ones such as the host lattice and the SEI product, with its charge. Declaring a species gives it a balance, ∂n/∂t + ∇·N = r; nothing else is assumed at this step.
@@ -159,7 +159,34 @@ There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBa
 - From the equation the build derives the source in each species balance, the current through the interface, the driving force (the sum of coefficient times chemical potential) and the interface.
 - Conservation of charge by the equation is checked when it is declared.
 
-**What the representation holds.** The shapes (layers of the stack, spherical particles, shells), the effective-property rule, the species taken as uniform within a particle (the electrons), specific areas and volume fractions, and the fixed coordinate of a growing layer. Parameters therefore come in two groups, both with generated names: physical ones, from the phases and their laws, and geometric ones, from the representation. A name that PyBaMM already has for the same quantity is kept; otherwise the names follow non-equilibrium thermodynamics.
+**What the representation holds.** The shapes (layers of the stack, spherical particles, shells), the effective-property rule, specific areas and volume fractions, and the fixed coordinate of a growing layer. Parameters therefore come in two groups, both with generated names: physical ones, from the phases and their laws, and geometric ones, from the representation. A name that PyBaMM already has for the same quantity is kept; otherwise the names follow non-equilibrium thermodynamics.
+
+**Geometry and scales** (decided Dec 26, 2026, after a review of the API as a user writes it; implemented in step 14h). This replaces the regions, the contacts of step 14g and `PorousStack`.
+
+*Three kinds of data.* The test is which backend needs what: a fully resolved model in three dimensions, a multiscale model in three dimensions, and the multiscale model in one dimension that is built today.
+
+| Level | Says | Used by |
+| --- | --- | --- |
+| Definition | species, phases, reactions, laws | every backend |
+| Geometry | the layers, the phases mixed in each, and which of them meet | every backend |
+| Scale separation | how each phase is resolved: its idealised microstructure, and the scale on which each of its species moves | multiscale backends, in one dimension and in three alike |
+
+*Geometry.*
+
+- The macroscale is the layers of the cell, `net.Stack(*layers)`.
+- A layer is a `BulkLayer(name, phase)`, filled by one phase (a lithium foil, a solid-electrolyte separator), or a `PorousLayer(name, phases)`, a mixture of phases that each fill a fraction of it and meet on an interface.
+- **A porous layer is symmetric.** It has no "pores" and no "particles": both materials of an electrode run through the layer, the electrolyte carrying the ions across it and the active material the electrons. Nothing in the geometry says which is solid; that is a matter of the laws of a phase. The phases listed need not fill the layer, and the rest is inert (binder, the polymer of a separator).
+- **A phase has no region.** `net.Phase(name, species)`; it is where the geometry puts it, and `Region` goes. The same phase in adjacent layers is one connected body.
+- **Interfaces are laid out, not hidden.** Two phases in a porous layer meet on one interface, which needs no statement. With three or more, the pairs that meet are stated, `interfaces=[(graphite, sei), (sei, electrolyte)]`; a cracked layer is one more pair. A bulk layer meets every phase of the layer next to it. `geometry.interfaces` lists them all, and a model prints them with the reactions on each, and an interface without a reaction is shown too. A reaction between phases that have no interface is refused when the definition is made. The words "inner" and "outer" do not appear in the definition: a face of a phase is known by what is on its other side.
+
+*Scale separation.*
+
+- That lithium moves within a particle and not from particle to particle, and that electrons are conducted through the layer with a potential that is uniform within a particle, are not properties of the geometry or laws of the phase: they are the asymptotic regime in which the scales separate. A fully resolved model needs no such statement, and a multiscale model in three dimensions needs the same one as the model in one. So it is a piece of data of its own, given to the representation.
+- **Nothing about scales is assumed** (decided: it is specified). Each phase has one entry, which gives its idealised microstructure and the scale of each of its species: `net.Spheres(micro=[Li], macro=[e])`, `net.Shells(micro=[Li_ion, e])`, `net.EffectiveMedium(macro=[Li_ion, anion])`. A species with a transport law and no scale is an error; an immobile species has none; a species on both scales is resolved on both, which is not built yet.
+- "Particles" are therefore not part of a layer: they are how a multiscale model resolves the inside of one of its phases. Other shapes, a distribution of sizes and the single-particle reduction (the electrolyte and the potentials uniform across a layer) are changes to these entries, with the definition and the geometry untouched. `SingleParticle` becomes one of them.
+- `net.Multiscale(resolution, macroscale="1D", effective=net.Bruggeman())` is the representation: the entries, the dimension in which the macroscale is resolved, and the rule for effective properties.
+
+*The six steps*, as they now read: 1. species and phases; 2. geometry; 3. reactions; 4. constitutive laws; 5. scale separation and representation; 6. the model, then parameters. Phases come before the geometry, since the layers are made of them. `net.Model` takes no `phases=`: they are those of the geometry.
 
 **Target script: the cell.**
 
@@ -167,18 +194,21 @@ There is no `Conservation` object, no `add` method and no `Balance` or `ChargeBa
 import pybamm
 import pybamm_net as net
 
-# 1. Regions
-negative_particle = net.Region("negative particle")
-positive_particle = net.Region("positive particle")
-pores = net.Region("pores")
-
-# 2. Species and phases
+# 1. Species and phases: what there is
 lattice, Li, e = net.Species("lattice", charge=1), net.Species("Li"), net.Species("e-", charge=-1)
 solvent, Li_ion, anion = net.Species("solvent"), net.Species("Li+", charge=1), net.Species("anion", charge=-1)
 
-graphite = net.Phase("graphite", negative_particle, [lattice, Li, e])
-nmc = net.Phase("NMC", positive_particle, [lattice, Li, e])
-electrolyte = net.Phase("electrolyte", pores, [solvent, Li_ion, anion])
+graphite = net.Phase("graphite", [lattice, Li, e])
+nmc = net.Phase("NMC", [lattice, Li, e])
+electrolyte = net.Phase("electrolyte", [solvent, Li_ion, anion])
+
+# 2. Geometry: the layers, and the phases mixed in each. Two phases in a layer
+#    meet on one interface.
+geometry = net.Stack(
+    net.PorousLayer("negative electrode", [graphite, electrolyte]),
+    net.PorousLayer("separator", [electrolyte]),
+    net.PorousLayer("positive electrode", [nmc, electrolyte]),
+)
 
 # 3. Couplings, in the anodic direction
 intercalation_n = net.Reaction("negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e])
@@ -188,11 +218,11 @@ intercalation_p = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[
 laws = net.Constitutive(
     {
         graphite: net.PhaseLaws(
-            mixing=net.LatticeGas(Li, lattice),
+            mixing=net.RedlichKister(Li, lattice, terms=13),
             transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
         ),
         nmc: net.PhaseLaws(
-            mixing=net.RedlichKister(Li, lattice),
+            mixing=net.RedlichKister(Li, lattice, terms=9),
             transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
         ),
         electrolyte: net.PhaseLaws(
@@ -208,38 +238,50 @@ laws = net.Constitutive(
     ),
 )
 
-# 5. Representation
-representation = net.PorousStack(
-    layers=["negative electrode", "separator", "positive electrode"],
-    pores=pores,
-    spheres={negative_particle: "negative electrode", positive_particle: "positive electrode"},
+# 5. Scale separation: how each phase is resolved, and where its species move
+representation = net.Multiscale(
+    {
+        graphite: net.Spheres(micro=[Li], macro=[e]),
+        nmc: net.Spheres(micro=[Li], macro=[e]),
+        electrolyte: net.EffectiveMedium(macro=[Li_ion, anion]),
+    },
+    macroscale="1D",
     effective=net.Bruggeman(),
-    uniform_in_particle=[e],
 )
 
 # 6. The model, then PyBaMM
 model = net.Model(
-    phases=[graphite, nmc, electrolyte],
+    geometry=geometry,
     reactions=[intercalation_n, intercalation_p],
     constitutive=laws,
     representation=representation,
     terminals=(graphite[e], nmc[e]),
 )
+values = pybamm.ParameterValues(net.parameter_sets["LGM50_NET"]())
+experiment = pybamm.Experiment(["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"])
 simulation = pybamm.Simulation(model, parameter_values=values, experiment=experiment)
 ```
 
-**Target script: adding the SEI.** The test of the design is that the layer is an addition to the script above.
+**Target script: adding the SEI.** The test of the design is that the layer is an addition to the script above: a phase, its place in the negative electrode with the interfaces it has, four reactions, their laws, and one entry in the scale separation.
 
 ```python
-layer = net.Region("SEI")
 product = net.Species("SEI product")
-sei = net.Phase("SEI", layer, [product, Li_ion, e])
+sei = net.Phase("SEI", [product, Li_ion, e])
 
-# These four replace negative intercalation
+# Three phases in the negative electrode, so the pairs that meet are stated:
+# the SEI is between the graphite and the electrolyte
+negative = net.PorousLayer(
+    "negative electrode",
+    [graphite, sei, electrolyte],
+    interfaces=[(graphite, sei), (sei, electrolyte)],
+)
+
+# These four replace negative intercalation. Formation runs one way only, and
+# is written the way it runs.
 inner_intercalation = net.Reaction("SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e])
 electron_transfer = net.Reaction("electron transfer", sei[e] >> graphite[e])
 ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
-formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + electrolyte[solvent] + sei[e])
+formation = net.Reaction("formation", electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product])
 
 # Laws for the new phase and reactions, added to those of the cell
 #     sei: net.PhaseLaws(
@@ -247,10 +289,36 @@ formation = net.Reaction("formation", sei[product] >> electrolyte[Li_ion] + elec
 #         transport=[net.TwoCarrierTransport(Li_ion, e), net.Immobile(product)],
 #     ),
 #     electron_transfer: net.ReactionLaws(kinetics=net.Equilibrium()),
-#     formation: net.ReactionLaws(kinetics=net.OneWay(net.ButlerVolmer(), "backward")),
+#     formation: net.ReactionLaws(kinetics=net.ForwardOnly(net.ButlerVolmer())),
 
-representation = net.PorousStack(..., shells={layer: negative_particle})
+# One more entry in the scale separation: a shell on the spheres it meets,
+# across which its two carriers move
+#     sei: net.Shells(micro=[Li_ion, e]),
 ```
+
+What a model would print for its interfaces:
+
+```
+Interfaces
+  graphite | SEI           in the negative electrode
+      SEI intercalation, electron transfer
+  SEI | electrolyte        in the negative electrode
+      ion transfer, formation
+  NMC | electrolyte        in the positive electrode
+      positive intercalation
+```
+
+**Settled when it was implemented** (step 14h, Dec 26, 2026).
+
+- **`net.EffectiveMedium`** is the name of the entry of a phase that is not resolved on the microscale (decided; `Homogenised` and `Continuous` were rejected).
+- **Shells do not say which phase they are on** (decided): it is read from the interfaces. Shells meet one phase of spheres, which they are on, and the effective medium on their other face.
+- **A bulk layer is declared and not built** (decided). `net.BulkLayer` is in the geometry with its rule, that it meets every phase of the layer next to it (its face is a plane, which cuts through all of them), and `net.Multiscale` refuses it by name until a model needs it.
+- **A porous layer takes any number of phases** (decided). With more than two the interfaces are stated. Each interface has its own area.
+- **Blends are a later step** (decided). Two phases of spheres in one layer are covered by the design (two `Spheres` entries, an interface between the two with an electron transfer at equilibrium, a phase of shells on each) and refused by the build for now.
+- **`SingleParticle(sphere, reservoir)`** takes two phases and stays a representation of its own for now. It does not state scales, which is inconsistent with `Multiscale`; folding it into the entries of a `Multiscale` is open.
+- **Names of the geometric parameters, to review.** The radius is named after the phase that is in spheres, "Graphite particle radius [m]" (it was PyBaMM's "Negative particle radius [m]", made from the name of a region). The parameters of a layer keep PyBaMM's names: "Negative electrode thickness [m]", "Negative electrode porosity" (the volume fraction of the effective medium) and "Negative electrode active material volume fraction" (that of the spheres). The last two still speak of pores and active material, which the geometry no longer does. The domains are "graphite particle" and "graphite particle SEI", with coordinates `r_graphite_particle` and `xi_SEI`.
+- `macroscale=` takes a string, and only "1D" is built.
+- A reaction given as anything but a `Reaction` is refused with a message that says the phases are those of the geometry, since the old order of arguments had the phases there.
 
 **Prebuilt models** are thin classes, `net.FullCell()` and `net.FullCellWithSEI()` (decided Dec 26, 2026, for PyBaMM's convention; first written as functions): subclasses of `net.Model` whose only content is the data they pass to it, so there is one kind of model and a cell is changed through its data, not by overriding methods. Each is a model made with this API, with a default representation and parameter set (`model.default_parameter_values`). Done in step 14f.
 
@@ -431,7 +499,7 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **Left as they are:** `MeasuredDiffusion`, `MeasuredTwoCarrierTransport` and `FullCell(properties="measured")` of the old API, which are what the conversions are checked against; they go in 14f.
     - **14e, part 2. Build, the SEI** (done). `PorousStack(..., shells={layer: negative_particle})` puts the region of the layer on the particles, and the model of the target script "adding the SEI" is built as written there. Tests in `tests/test_build_sei.py`, example in `examples/16-a-layer-that-grows.ipynb`.
         - **Checks.** (1) Against `FullCellWithSEI(kinetics="explicit")` with the parameter set of the paper, converted as in part 1, on a 1C discharge: voltage within 1.0e-8 V, the fields of the layer, of the electrolyte and of the particles within 1e-6 of their scale, the growth of the layer within 6e-7 of itself. (2) Against `FullCellWithSEI(properties="specific", kinetics="explicit")` with the laws and the parameters of the theory (the LGM50 set with the layer of the paper), where nothing is converted: the two differ by the tolerance of the solver, and by a hundred times less with a tolerance a hundred times tighter (within 1e-8 of scale at rtol 1e-10). (3) Against the stored solutions of the paper code, to the tolerances of step 11: discharge (voltage 8.2e-4 V, thickness 1.6e-16 m), a month of storage (voltage 4.1e-10 V, thickness 6.9e-16 m) and the discharge-rest-charge experiment. (4) The three figures, to the tolerances of step 12: figure 1 against PyBaMM's DFN; figure 2, the month of daily use (drift of the total lithium 4.1e-11, lithium bound 20.951 mmol/m² against 20.954; 23 s, marked `slow`); figure 3, the year of storage (136.62 nm, within 2.5e-14 m of the paper code throughout).
-        - **Where a reaction takes place is deduced** (confirmed Dec 23, 2026) from the phases it is between and from what the representation puts in contact: on the surface of a particle, on the inner face of its shell (particle and shell) or on its outer face (shell and pores). A model keeps it, `model.placements`, and prints it under "Where the reactions take place". A reaction between two phases that do not meet is an error: a particle and the pores with a shell between them, the two electrodes, a shell and the particles of the other electrode. The place is not said on the reaction, because it is geometry: the same definition has to hold for a resolved 3D geometry, where the rule is the same, the surface on which the regions touch.
+        - **Where a reaction takes place is deduced** (confirmed Dec 23, 2026; since step 14g from the contacts of the geometry, which are part of the definition) from the phases it is between and from what the representation puts in contact: on the surface of a particle, on the inner face of its shell (particle and shell) or on its outer face (shell and pores). A model keeps it, `model.placements`, and prints it under "Where the reactions take place". A reaction between two phases that do not meet is an error: a particle and the pores with a shell between them, the two electrodes, a shell and the particles of the other electrode. The place is not said on the reaction, because it is geometry: the same definition has to hold for a resolved 3D geometry, where the rule is the same, the surface on which the regions touch.
         - **Where deduction will not be enough**, and input will be needed. It then goes in the representation, as a statement of which regions are in contact and over what area, not on the reaction. (1) Two phases that meet in more than one place, such as a cracked SEI, where the particle also meets the electrolyte. (2) A reaction among three phases, such as plating, with the lithium ion of the electrolyte, the electron of the particle and the metal as a third phase. (3) A reaction within one phase, such as the generation of gas in the electrolyte: it is in the bulk, needs no place, and the build can tell from its single phase. Cases (2) and (3) are refused today as not built. None is built until a model needs it.
         - **Kinetics.** `OneWay(law, direction)` multiplies the rate by a smooth switch on the sign of the driving force, as written; it is shared with the single particle, where it now builds. `Equilibrium` is built for one case: the one reaction that moves charge alone between the particles and their shell. It gives the potential of the shell on its inner face, and carries the current that the other reactions there do not, which follows from the shell storing no charge. Without one, the potential on the inner face is solved for, and the reactions there are its condition (tested with a layer that only lithium ions cross).
         - **Growth and volume**, as under "Which species carry volume". A shell without a reaction that makes its lattice keeps its thickness, asks for no molar volume and has no event of closure. The porosity of a layer is the one it has with its shells at their initial thickness, as in the parameter set of the paper, and its description says so. A solve stops when the volume fraction of the pores falls to 1e-3.
@@ -451,6 +519,24 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **What is lost.** No test compares the model of the SEI with an independent implementation any more. Check (2) stands in for it, and holds only as long as the equations are not meant to change; `tests/data/generate_reference.py` needs `v0.1.0` to run.
         - **Internals.** The seam is gone: `Balance` and `ChargeBalance` are named by a phase and take their scale from the domain, and the build no longer makes phases of the old kind.
         - **Notebooks**, renumbered: 01 quick start, 02 declaring a model, 03 the laws of a model, 04 building a particle, 05 building a cell, 06 a layer that grows, 07 a cell and the DFN (with `MeasuredMixing`).
+
+    - **14g. Geometry as contacts, and `ForwardOnly`** (written Dec 26, 2026; committed together with 14h), after a review of the API as a user writes it. **Its geometry is superseded by step 14h** before it was committed: on review the contacts, `net.Geometry` and `net.Layer` were replaced by the design under "Geometry and scales", and `uniform_in_particle`, which this step removed, comes back as an explicit statement of scales. What stands from this step: `ForwardOnly`, formation written as the layer forming, the convention for the direction of a reaction, a face known by its neighbour, and the check of a reaction against the interfaces when the definition is made.
+        - **Contacts are part of the definition** (decided). `net.Contact(a, b)` is the surface on which two regions meet, and `net.Geometry(*contacts)` is step 1 of a model, the first argument of `net.Model` and of `net.Definition`. It is topology and no more: which regions touch, not where or over what area. A backend in three dimensions would read the same thing, as the shared surfaces of its domains.
+        - **A face is known by its neighbour** (decided). A region has one face for each contact it is in, so the definition never says "inner" or "outer". A reaction between phases takes place on the contact of their regions, and a definition whose reaction has no such contact is refused when it is made, before any representation is chosen. A reaction within one phase needs none.
+        - **Checks of a definition:** every phase is in a region of the geometry, every region of the geometry has a phase, and every reaction between phases has its contact. A contact may be of more than two regions, for a reaction among three phases, which no representation builds yet.
+        - **The representation holds shapes only.** `net.PorousStack(layers=[net.Layer(name, particles=region), ...], pores=region, effective=...)`: the layers are objects that say what is in them, in place of names and a mapping to them. `spheres=` and `shells=` are gone.
+        - **The shell is deduced** (decided, in place of stating it with an argument). A region that meets the particles of a layer and the pores, and nothing else, is a shell on those particles; its contact with the particles is its inner face and its contact with the pores its outer face. So the SEI changes the definition and leaves the representation as it was. `model.shape` is the representation with the shape of every region, and is what a model prints. A stack must give a shape to every region and contact of the geometry and to no other.
+        - **`uniform_in_particle` is removed** (decided). That the potential of the phase of the particles does not vary within a particle is what homogenisation gives at leading order for particles that are small against the electrode (SEI 2), so it comes with `PorousStack`, is said in its documentation and in the printed model, and is not an argument. A potential resolved within a particle would be an option to ask for, when it is built.
+        - **`ForwardOnly(law)`** replaces `OneWay(law, direction)` (name decided; `Irreversible` and `Tafel` were considered and rejected). A reaction that runs one way only is written the way it runs, so there is no direction to give. The rate is that of the law times a smooth switch on the sign of the driving force: zero at equilibrium, and never against the driving force, so the dissipation is not negative. A Tafel law keeps one branch of the rate and runs forwards whatever the driving force, which is why the name was rejected; "irreversible" means any reaction with a rate, in non-equilibrium thermodynamics.
+        - **Formation is written as the layer forming**, Li⁺|electrolyte + solvent|electrolyte + e⁻|SEI >> SEI product|SEI. Its Gibbs energy in `LGM50_NET_SEI` changed sign (now −8.450), and its current density and overpotential are positive while the layer grows. The convention is now: a reaction that runs both ways is written in the anodic direction, and one that runs one way only is written the way it runs. The current density of a reaction is counted in the direction in which it is written.
+        - **Checks.** The solutions are those of step 14f: against `v0.1.0` in `tests/data/reference.npz`, the cell with the SEI agrees as before, with the sign of the formation current and overpotential turned in the comparison. 510 tests, and notebooks 02 to 07 rewritten for the new geometry.
+        - **Not built yet, and said so:** particles that are covered in part (they meet the pores and a layer on them); a layer on a layer; a region between particles and pores that meets other regions too. Two regions that meet on two separate surfaces cannot be told apart by a contact of the two, and would need two regions or contacts with names.
+        - **Still open from the review:** the charge of the lattice as a convention a user must be told; laws that state the obvious (`Immobile(lattice)`, `Conduction(e)`), as candidates for shortcuts; the notation for terminals; and `net.Model` being a `pybamm.lithium_ion.BaseModel`, which is wrong in name for other chemistries.
+
+    - **14h. Geometry as layers of mixed phases, and scale separation** (done Dec 26, 2026; design and target scripts under "Geometry and scales"). `net.Stack`, `net.BulkLayer`, `net.PorousLayer` with its interfaces (`pybamm_net.definition.layers`), phases without regions, `net.Multiscale` with `net.Spheres`, `net.Shells` and `net.EffectiveMedium`, and `net.Model` without `phases=`. `Region`, `Contact`, `Geometry`, `Layer` and `PorousStack` are removed.
+        - **Scales are checked against the laws** (`check_scales` in the builder): a species that a transport law moves needs a scale, a species that no law moves takes none, and a statement that has no equations (a potential on the microscale of spheres, lithium on the macroscale, a species on both) is refused by name.
+        - **The equations did not change**, so the checks are those of step 14f: the stored solutions of `v0.1.0`, the DFN (0.625, 0.313 and 0.157 mV with 20, 40 and 80 cells per electrode), and conservation. Both prebuilt cells give the same voltages as before the step.
+        - Notebooks 02 to 07, `docs/API_SUMMARY.md` and the README are rewritten for it.
 
 Read, do not copy, the reference code when stuck.
 

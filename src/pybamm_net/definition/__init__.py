@@ -1,5 +1,5 @@
-"""The definition of a model: regions, species, phases, reactions and their
-constitutive laws, as data.
+"""The definition of a model: species, phases, the layers they are in,
+reactions and their constitutive laws, as data.
 
 Nothing here knows about scales, representations of the geometry or PyBaMM, so
 that a definition does not depend on how, or with what, it is solved.
@@ -15,7 +15,7 @@ from .constitutive import (
     ResolvedReaction,
     Unknowns,
 )
-from .declarations import Constituent, Equation, Phase, Region, Side, Species
+from .declarations import Constituent, Equation, Phase, Side, Species
 from .definition import Definition
 from .laws import (
     ButlerVolmer,
@@ -24,6 +24,7 @@ from .laws import (
     Constraint,
     Electroneutral,
     Equilibrium,
+    ForwardOnly,
     Immobile,
     Incompressible,
     Kinetics,
@@ -33,7 +34,6 @@ from .laws import (
     MeasuredMixing,
     Mechanics,
     Mixing,
-    OneWay,
     RedlichKister,
     SolvationMixture,
     Transport,
@@ -41,9 +41,11 @@ from .laws import (
     Volume,
     VolumeConserving,
 )
+from .layers import BulkLayer, Interface, PorousLayer, Stack
 from .reactions import Reaction
 
 __all__ = [
+    "BulkLayer",
     "ButlerVolmer",
     "Charge",
     "Conduction",
@@ -55,9 +57,11 @@ __all__ = [
     "Electroneutral",
     "Equation",
     "Equilibrium",
+    "ForwardOnly",
     "Immobile",
     "IncompleteModelError",
     "Incompressible",
+    "Interface",
     "Kinetics",
     "LatticeDiffusion",
     "LatticeGas",
@@ -65,18 +69,18 @@ __all__ = [
     "MeasuredMixing",
     "Mechanics",
     "Mixing",
-    "OneWay",
     "Phase",
     "PhaseLaws",
+    "PorousLayer",
     "Reaction",
     "ReactionLaws",
     "RedlichKister",
-    "Region",
     "ResolvedPhase",
     "ResolvedReaction",
     "Side",
     "SolvationMixture",
     "Species",
+    "Stack",
     "Transport",
     "TwoCarrierTransport",
     "Unknowns",

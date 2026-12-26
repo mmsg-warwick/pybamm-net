@@ -28,10 +28,10 @@ POINTS = {
     "x_negative_electrode": 8,
     "x_separator": 4,
     "x_positive_electrode": 8,
-    "r_negative_particle": 10,
-    "r_positive_particle": 10,
+    "r_graphite_particle": 10,
+    "r_NMC_particle": 10,
 }
-LAYERS = ["negative electrode", "separator", "positive electrode"]
+
 
 lattice = net.Species("lattice", charge=1)
 Li = net.Species("Li")
@@ -40,13 +40,19 @@ solvent = net.Species("solvent")
 Li_ion = net.Species("Li+", charge=1)
 anion = net.Species("anion", charge=-1)
 
-negative_particle = net.Region("negative particle")
-positive_particle = net.Region("positive particle")
-pores = net.Region("pores")
+graphite = net.Phase("graphite", [lattice, Li, e])
+nmc = net.Phase("NMC", [lattice, Li, e])
+electrolyte = net.Phase("electrolyte", [solvent, Li_ion, anion])
 
-graphite = net.Phase("graphite", negative_particle, [lattice, Li, e])
-nmc = net.Phase("NMC", positive_particle, [lattice, Li, e])
-electrolyte = net.Phase("electrolyte", pores, [solvent, Li_ion, anion])
+NEGATIVE = net.PorousLayer("negative electrode", [graphite, electrolyte])
+SEPARATOR = net.PorousLayer("separator", [electrolyte])
+POSITIVE = net.PorousLayer("positive electrode", [nmc, electrolyte])
+GEOMETRY = net.Stack(NEGATIVE, SEPARATOR, POSITIVE)
+RESOLUTION = {
+    graphite: net.Spheres(micro=[Li], macro=[e]),
+    nmc: net.Spheres(micro=[Li], macro=[e]),
+    electrolyte: net.EffectiveMedium(macro=[Li_ion, anion]),
+}
 
 ANODIC = (
     net.Reaction(
@@ -82,25 +88,18 @@ def constitutive(**changes):
     return net.Constitutive(laws | changes.get("laws", {}), defaults=DEFAULTS)
 
 
-def stack(**changes):
-    arguments = {
-        "layers": LAYERS,
-        "pores": pores,
-        "spheres": {
-            negative_particle: "negative electrode",
-            positive_particle: "positive electrode",
-        },
-        "uniform_in_particle": [e],
-    }
-    return net.PorousStack(**(arguments | changes))
+def multiscale(changes=None, **options):
+    """The scale separation of the cell, with the entries of some phases
+    changed."""
+    return net.Multiscale(RESOLUTION | (changes or {}), **options)
 
 
 def cell(reactions=ANODIC, terminals=(graphite[e], nmc[e]), **changes):
     return net.Model(
-        phases=changes.get("phases", [graphite, nmc, electrolyte]),
+        geometry=changes.get("geometry", GEOMETRY),
         reactions=reactions,
         constitutive=changes.get("constitutive", constitutive()),
-        representation=changes.get("representation", stack()),
+        representation=changes.get("representation", multiscale()),
         terminals=terminals,
     )
 
@@ -437,8 +436,8 @@ def test_every_parameter_is_described(built):
         "Negative electrode thickness [m]",
         "Separator thickness [m]",
         "Positive electrode thickness [m]",
-        "Negative particle radius [m]",
-        "Positive particle radius [m]",
+        "Graphite particle radius [m]",
+        "NMC particle radius [m]",
     }
     assert used | geometry == set(built.parameter_descriptions)
     assert set(built.parameter_descriptions) <= set(parameter_values().keys())
@@ -452,7 +451,6 @@ def test_geometric_parameters_have_the_names_of_pybamm(built):
         "Negative electrode porosity",
         "Separator porosity",
         "Positive electrode active material volume fraction",
-        "Positive particle radius [m]",
         "Negative electrode Bruggeman coefficient (electrolyte)",
         "Electrode width [m]",
         "Current function [A]",
@@ -487,8 +485,12 @@ def test_model_prints_its_terminals_and_its_representation(built):
     text = str(built)
     assert "e-|graphite: the reference of the potential" in text
     assert "e-|NMC: a positive current leaves through it" in text
-    assert "PorousStack: negative electrode, separator, positive electrode" in text
-    assert "negative particle: spheres in the negative electrode" in text
+    assert "negative electrode: porous, of graphite, electrolyte" in text
+    assert "separator: porous, of electrolyte" in text
+    assert "graphite | electrolyte, in the negative electrode" in text
+    assert "    negative intercalation" in text
+    assert "graphite: Spheres(micro: Li; macro: e-), in the negative electrode" in text
+    assert "electrolyte: EffectiveMedium(macro: Li+, anion)" in text
     assert built.name == "graphite | separator | NMC"
 
 
@@ -504,7 +506,7 @@ def test_single_particle_takes_no_terminals():
     reaction = net.Reaction("intercalation", ANODIC[0].equation)
     with pytest.raises(ValueError, match="no terminals"):
         net.Model(
-            phases=[graphite, electrolyte],
+            geometry=net.Stack(NEGATIVE),
             reactions=[reaction],
             constitutive=net.Constitutive(
                 {
@@ -520,7 +522,7 @@ def test_single_particle_takes_no_terminals():
                 },
                 defaults=DEFAULTS,
             ),
-            representation=net.SingleParticle(negative_particle, pores),
+            representation=net.SingleParticle(graphite, electrolyte),
             terminals=(graphite[e], electrolyte[Li_ion]),
         )
 
@@ -533,7 +535,7 @@ def test_single_particle_takes_no_terminals():
         ((graphite[e], graphite[lattice]), ValueError, "same phase"),
         ((graphite[e], nmc[Li]), ValueError, "no charge"),
         (
-            (graphite[e], net.Phase("other", net.Region("elsewhere"), [e])[e]),
+            (graphite[e], net.Phase("other", [e])[e]),
             ValueError,
             "not a phase of the model",
         ),
@@ -541,7 +543,7 @@ def test_single_particle_takes_no_terminals():
 )
 def test_terminals_are_checked_by_the_definition(terminals, error, message):
     with pytest.raises(error, match=message):
-        net.Definition([graphite, nmc, electrolyte], ANODIC, constitutive(), terminals)
+        net.Definition(GEOMETRY, ANODIC, constitutive(), terminals)
 
 
 def test_terminal_must_be_what_the_particles_conduct():
@@ -551,59 +553,139 @@ def test_terminal_must_be_what_the_particles_conduct():
         cell(terminals=(graphite[e], nmc[lattice]))
 
 
-def test_potential_within_a_particle_is_not_built():
-    with pytest.raises(NotImplementedError, match="uniform_in_particle"):
-        cell(representation=stack(uniform_in_particle=[]))
-
-
-def test_every_phase_needs_a_place():
-    empty = stack(
-        spheres={
-            negative_particle: "negative electrode",
-            positive_particle: "positive electrode",
-            net.Region("filler"): "separator",
-        }
-    )
-    with pytest.raises(ValueError, match="no phase in region 'filler'"):
-        cell(representation=empty)
-    with pytest.raises(ValueError, match=r"no place for the phases \['NMC'\]"):
-        cell(
-            representation=stack(spheres={negative_particle: "negative electrode"}),
-            reactions=ANODIC[:1],
-        )
-
-
 def test_terminals_are_at_the_ends_of_the_stack():
-    middle = stack(
-        layers=["negative electrode", "positive electrode", "separator"],
-    )
+    middle = net.Stack(NEGATIVE, POSITIVE, SEPARATOR)
     with pytest.raises(ValueError, match="not at an end of the stack"):
-        cell(representation=middle)
+        cell(geometry=middle)
+
+
+# The scale separation ------------------------------------------------------------
+
+
+def test_every_phase_is_resolved():
+    """Each phase of the geometry has one entry, and no other phase has."""
+    without = {phase: how for phase, how in RESOLUTION.items() if phase != nmc}
+    with pytest.raises(ValueError, match="does not say how NMC is resolved"):
+        cell(representation=net.Multiscale(without))
+    other = net.Phase("binder", [Li])
+    with pytest.raises(ValueError, match="resolves binder, which is not in the geom"):
+        cell(representation=multiscale({other: net.EffectiveMedium()}))
+
+
+def test_the_scale_of_every_species_that_moves_is_stated():
+    """Nothing about the scales is assumed: a species that a law moves needs
+    one, and a species that does not move has none."""
+    with pytest.raises(ValueError, match="scale on which e- of phase 'graphite'"):
+        cell(representation=multiscale({graphite: net.Spheres(micro=[Li])}))
+    with pytest.raises(ValueError, match="scale on which Li, e- of phase 'NMC'"):
+        cell(representation=multiscale({nmc: net.Spheres()}))
+    with pytest.raises(ValueError, match="scale on which anion of phase 'electrol"):
+        cell(
+            representation=multiscale(
+                {electrolyte: net.EffectiveMedium(macro=[Li_ion])}
+            )
+        )
+    fixed = net.Spheres(micro=[Li, lattice], macro=[e])
+    with pytest.raises(ValueError, match="lattice of phase 'graphite', which no tra"):
+        cell(representation=multiscale({graphite: fixed}))
+    solvent_too = net.EffectiveMedium(macro=[Li_ion, anion, solvent])
+    with pytest.raises(ValueError, match="solvent of phase 'electrolyte', which no"):
+        cell(representation=multiscale({electrolyte: solvent_too}))
 
 
 @pytest.mark.parametrize(
-    ("changes", "error", "message"),
+    ("entry", "message"),
     [
-        ({"layers": "separator"}, TypeError, "names of the layers"),
-        ({"layers": []}, ValueError, "at least one layer"),
-        ({"layers": ["a", "a"], "spheres": {}}, ValueError, "different names"),
-        ({"pores": "pores"}, TypeError, "needs Regions"),
-        ({"spheres": {pores: "separator"}}, ValueError, "both the pores and spheres"),
-        ({"spheres": {negative_particle: "anode"}}, ValueError, "not one of"),
+        # a potential that varies within a particle
+        (net.Spheres(micro=[Li, e]), r"Conduction\(e-\).*microscale of Spheres"),
+        # lithium that moves from particle to particle
+        (net.Spheres(macro=[Li, e]), r"LatticeDiffusion\(Li\).*macroscale of Spheres"),
+        # and on both scales
         (
-            {
-                "spheres": {
-                    negative_particle: "separator",
-                    positive_particle: "separator",
-                }
-            },
-            ValueError,
-            "more than one region",
+            net.Spheres(micro=[Li], macro=[Li, e]),
+            r"LatticeDiffusion\(Li\).*microscale and macroscale",
         ),
-        ({"effective": 1.5}, TypeError, "a rule such as Bruggeman"),
-        ({"uniform_in_particle": ["e-"]}, TypeError, "takes Species"),
     ],
 )
-def test_stack_is_checked(changes, error, message):
+def test_scales_without_equations_are_not_built(entry, message):
+    with pytest.raises(NotImplementedError, match=message):
+        cell(representation=multiscale({graphite: entry}))
+
+
+def test_what_a_multiscale_model_does_not_build_says_so():
+    # a phase of spheres that is not resolved, or two effective media
+    medium = net.EffectiveMedium(macro=[e])
+    with pytest.raises(NotImplementedError, match="other than one effective medium"):
+        cell(representation=multiscale({graphite: medium}))
+    # an electrolyte in particles
+    with pytest.raises(NotImplementedError, match=r"one effective medium \(none\)"):
+        cell(representation=multiscale({electrolyte: net.Spheres(micro=[Li_ion])}))
+    # a blend: two phases of spheres in a layer
+    blend = net.Stack(
+        net.PorousLayer(
+            "negative electrode",
+            [graphite, nmc, electrolyte],
+            interfaces=[(graphite, electrolyte), (nmc, electrolyte)],
+        ),
+        SEPARATOR,
+    )
+    with pytest.raises(NotImplementedError, match="More than one phase of spheres"):
+        multiscale().resolve(blend)
+    # a bulk layer
+    foil = net.Stack(net.BulkLayer("foil", graphite), SEPARATOR, POSITIVE)
+    with pytest.raises(NotImplementedError, match="A bulk layer, such as 'foil'"):
+        multiscale().resolve(foil)
+    # a macroscale in more dimensions
+    with pytest.raises(NotImplementedError, match="macroscale resolved as '3D'"):
+        multiscale(macroscale="3D")
+    # spheres in a layer without the medium around them
+    dry = net.Stack(
+        net.PorousLayer("negative electrode", [graphite]), SEPARATOR, POSITIVE
+    )
+    with pytest.raises(NotImplementedError, match="not in every layer"):
+        multiscale().resolve(dry)
+
+
+def test_spheres_must_meet_the_medium():
+    apart = net.Stack(
+        net.PorousLayer("negative electrode", [graphite, electrolyte], interfaces=[]),
+        SEPARATOR,
+        POSITIVE,
+    )
+    with pytest.raises(ValueError, match="Spheres of 'graphite' do not meet"):
+        multiscale().resolve(apart)
+
+
+@pytest.mark.parametrize(
+    ("make", "error", "message"),
+    [
+        (lambda: net.Multiscale([graphite]), TypeError, "how each phase is resolved"),
+        (
+            lambda: net.Multiscale({"graphite": net.Spheres()}),
+            TypeError,
+            "resolves Phases",
+        ),
+        (
+            lambda: net.Multiscale({graphite: "spheres"}),
+            TypeError,
+            "resolved as Spheres, Shells or an EffectiveMedium",
+        ),
+        (
+            lambda: multiscale({graphite: net.Spheres(micro=[Li_ion])}),
+            ValueError,
+            "'Li\\+', which is not a species of phase 'graphite'",
+        ),
+        (lambda: multiscale(effective=1.5), TypeError, "a rule such as Bruggeman"),
+        (lambda: net.Spheres(micro=Li), TypeError, "as a list"),
+        (lambda: net.Spheres(micro=["Li"]), TypeError, "takes Species"),
+        (lambda: net.Spheres(micro=[Li, Li]), ValueError, "names a species twice"),
+        (
+            lambda: net.EffectiveMedium(micro=[Li_ion]),
+            ValueError,
+            "EffectiveMedium has no microscale",
+        ),
+    ],
+)
+def test_scale_separation_is_checked(make, error, message):
     with pytest.raises(error, match=message):
-        stack(**changes)
+        make()

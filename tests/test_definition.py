@@ -1,4 +1,4 @@
-"""The definition of a model as data: regions, species, phases, reactions."""
+"""The definition of a model as data: species, phases, reactions, layers."""
 
 import ast
 import sys
@@ -11,11 +11,6 @@ import pybamm_net as net
 from pybamm_net.definition import Constituent, Equation, Side
 
 # The phases of the paper, with every species declared.
-PARTICLES, PORES, LAYER = (
-    net.Region("negative particles"),
-    net.Region("pores"),
-    net.Region("SEI"),
-)
 LATTICE = net.Species("lattice", charge=1)
 LI = net.Species("Li")
 E = net.Species("e-", charge=-1)
@@ -24,9 +19,9 @@ LI_ION = net.Species("Li+", charge=1)
 ANION = net.Species("anion", charge=-1)
 PRODUCT = net.Species("SEI product")
 
-GRAPHITE = net.Phase("active material", PARTICLES, [LATTICE, LI, E])
-ELECTROLYTE = net.Phase("electrolyte", PORES, [SOLVENT, LI_ION, ANION])
-SEI = net.Phase("SEI", LAYER, [PRODUCT, LI_ION, E])
+GRAPHITE = net.Phase("active material", [LATTICE, LI, E])
+ELECTROLYTE = net.Phase("electrolyte", [SOLVENT, LI_ION, ANION])
+SEI = net.Phase("SEI", [PRODUCT, LI_ION, E])
 
 # The five reactions of the paper, in their anodic direction.
 INTERCALATION = net.Reaction(
@@ -54,7 +49,6 @@ def test_species_charge_must_be_an_integer():
 
 
 def test_phase_holds_its_species():
-    assert GRAPHITE.region is PARTICLES
     assert GRAPHITE.species == (LATTICE, LI, E)
     assert LI in GRAPHITE
     assert LI_ION not in GRAPHITE
@@ -66,19 +60,19 @@ def test_phase_holds_its_species():
 
 
 def test_phase_checks_its_declaration():
-    with pytest.raises(TypeError, match="needs a Region"):
-        net.Phase("p", "pores", [LI])
+    with pytest.raises(TypeError, match="name of a Phase is a string"):
+        net.Phase(GRAPHITE, [LI])
     with pytest.raises(TypeError, match="needs Species"):
-        net.Phase("p", PORES, ["Li"])
+        net.Phase("p", ["Li"])
     with pytest.raises(ValueError, match="has no species"):
-        net.Phase("p", PORES, [])
+        net.Phase("p", [])
     with pytest.raises(ValueError, match="declares a species twice"):
-        net.Phase("p", PORES, [LI, net.Species("Li", charge=1)])
+        net.Phase("p", [LI, net.Species("Li", charge=1)])
 
 
 def test_phase_assumes_nothing_about_charge():
     # Electroneutrality is a law of the phase, not part of its declaration.
-    net.Phase("space charge", LAYER, [LI_ION])
+    net.Phase("space charge", [LI_ION])
 
 
 def test_species_in_a_phase():
@@ -97,8 +91,8 @@ def test_species_in_a_phase():
 
 def test_declarations_are_keys():
     # Laws are given per phase and per reaction, in a dictionary.
-    laws = {GRAPHITE: "a", GRAPHITE[LI]: "b", INTERCALATION: "c", PARTICLES: "d"}
-    same = net.Phase("active material", PARTICLES, [LATTICE, LI, E])
+    laws = {GRAPHITE: "a", GRAPHITE[LI]: "b", INTERCALATION: "c"}
+    same = net.Phase("active material", [LATTICE, LI, E])
     assert laws[same] == "a"
     assert laws[same[LI]] == "b"
 
@@ -206,14 +200,13 @@ def test_reactions_of_the_paper(reaction, stoichiometry, inner, outer):
     assert reaction.charge_into(inner) == -1
 
 
-def test_reaction_phases_and_regions():
+def test_reaction_phases():
     assert INTERCALATION.phases == (GRAPHITE, ELECTROLYTE)
     assert FORMATION.phases == (SEI, ELECTROLYTE)
-    assert FORMATION.regions == (LAYER, PORES)
     within = net.Reaction(
         "pairing", ELECTROLYTE[LI_ION] + ELECTROLYTE[ANION] >> ELECTROLYTE[SOLVENT]
     )
-    assert within.regions == (PORES,)
+    assert within.phases == (ELECTROLYTE,)
     with pytest.raises(ValueError, match="no species of phase 'SEI'"):
         INTERCALATION.charge_into(SEI)
 
@@ -271,3 +264,164 @@ def test_formulation_does_not_use_pybamm():
                 assert module.split(".")[0] in sys.stdlib_module_names, (
                     f"{source.name} imports {module}"
                 )
+
+
+# Geometry ------------------------------------------------------------------------
+
+
+COATED = net.PorousLayer(
+    "negative electrode",
+    [GRAPHITE, SEI, ELECTROLYTE],
+    interfaces=[(GRAPHITE, SEI), (SEI, ELECTROLYTE)],
+)
+SEPARATOR = net.PorousLayer("separator", [ELECTROLYTE])
+
+
+def test_porous_layer_is_a_mixture_of_phases():
+    """Nothing says which phase is the solid or which fills the pores: the
+    layer is the same whatever the order of its phases."""
+    layer = net.PorousLayer("electrode", [GRAPHITE, ELECTROLYTE])
+    assert layer.phases == (GRAPHITE, ELECTROLYTE)
+    # two phases meet
+    assert layer.interfaces == ((GRAPHITE, ELECTROLYTE),)
+    assert str(layer) == "electrode: porous, of active material, electrolyte"
+    # one phase has no interface, and the rest of the layer is inert
+    assert SEPARATOR.interfaces == ()
+    # two phases may be said not to meet
+    apart = net.PorousLayer("electrode", [GRAPHITE, ELECTROLYTE], interfaces=[])
+    assert apart.interfaces == ()
+
+
+def test_porous_layer_of_many_phases_states_its_interfaces():
+    assert COATED.interfaces == ((GRAPHITE, SEI), (SEI, ELECTROLYTE))
+    with pytest.raises(ValueError, match="more than two phases") as error:
+        net.PorousLayer("negative electrode", [GRAPHITE, SEI, ELECTROLYTE])
+    assert "active material, SEI, electrolyte" in str(error.value)
+    # any number of phases
+    carbon = net.Phase("carbon", [E])
+    four = net.PorousLayer(
+        "electrode",
+        [GRAPHITE, SEI, ELECTROLYTE, carbon],
+        interfaces=[*COATED.interfaces, (carbon, GRAPHITE), (carbon, ELECTROLYTE)],
+    )
+    assert len(four.interfaces) == 4
+
+
+@pytest.mark.parametrize(
+    ("make", "error", "message"),
+    [
+        (lambda: net.PorousLayer(1, [GRAPHITE]), TypeError, "name of a layer"),
+        (lambda: net.PorousLayer("l", GRAPHITE), TypeError, "phases as a list"),
+        (lambda: net.PorousLayer("l", ["graphite"]), TypeError, "made of Phases"),
+        (lambda: net.PorousLayer("l", []), ValueError, "has no phase"),
+        (
+            lambda: net.PorousLayer("l", [GRAPHITE, GRAPHITE]),
+            ValueError,
+            "has a phase twice",
+        ),
+        (
+            lambda: net.PorousLayer("l", [GRAPHITE, SEI], interfaces=[GRAPHITE]),
+            TypeError,
+            "a pair of its phases",
+        ),
+        (
+            lambda: net.PorousLayer(
+                "l", [GRAPHITE, SEI], interfaces=[(GRAPHITE, ELECTROLYTE)]
+            ),
+            ValueError,
+            "'electrolyte', which",
+        ),
+        (
+            lambda: net.PorousLayer(
+                "l", [GRAPHITE, SEI], interfaces=[(GRAPHITE, SEI), (SEI, GRAPHITE)]
+            ),
+            ValueError,
+            "twice, or with itself",
+        ),
+        (
+            lambda: net.PorousLayer(
+                "l", [GRAPHITE, SEI], interfaces=[(GRAPHITE, GRAPHITE)]
+            ),
+            ValueError,
+            "twice, or with itself",
+        ),
+        (lambda: net.BulkLayer(1, GRAPHITE), TypeError, "name of a layer"),
+        (lambda: net.BulkLayer("foil", [GRAPHITE]), TypeError, "filled by a Phase"),
+    ],
+)
+def test_layers_are_checked(make, error, message):
+    with pytest.raises(error, match=message):
+        make()
+
+
+def test_stack_says_which_phases_meet():
+    stack = net.Stack(COATED, SEPARATOR)
+    assert stack.layers == (COATED, SEPARATOR)
+    assert stack.phases == (GRAPHITE, SEI, ELECTROLYTE)
+    assert [str(face) for face in stack.interfaces] == [
+        "active material | SEI, in the negative electrode",
+        "SEI | electrolyte, in the negative electrode",
+    ]
+    assert stack.meet(SEI, GRAPHITE) == stack.interfaces[:1]
+    assert stack.meet(GRAPHITE, ELECTROLYTE) == ()
+    # a face of a phase is known by what is on its other side
+    assert stack.neighbours(SEI) == (GRAPHITE, ELECTROLYTE)
+    assert stack.neighbours(GRAPHITE) == (SEI,)
+    assert stack.layers_of(ELECTROLYTE) == (COATED, SEPARATOR)
+    assert stack.layers_of(SEI) == (COATED,)
+    assert str(stack) == (
+        "negative electrode: porous, of active material, SEI, electrolyte\n"
+        "separator: porous, of electrolyte"
+    )
+    assert stack == net.Stack(COATED, SEPARATOR)
+    assert stack != net.Stack(SEPARATOR, COATED)
+    assert hash(stack) == hash(net.Stack(COATED, SEPARATOR))
+
+
+def test_interface_is_between_two_phases_in_any_order():
+    stack = net.Stack(COATED, SEPARATOR)
+    face = stack.interfaces[0]
+    assert face.phases == {GRAPHITE, SEI}
+    turned = net.PorousLayer(
+        "negative electrode",
+        [ELECTROLYTE, SEI, GRAPHITE],
+        interfaces=[(SEI, GRAPHITE), (ELECTROLYTE, SEI)],
+    )
+    assert net.Stack(turned).interfaces[0] == face
+    assert hash(net.Stack(turned).interfaces[0]) == hash(face)
+    # the same pair of phases in another layer is another interface
+    elsewhere = net.PorousLayer("positive electrode", [GRAPHITE, SEI])
+    assert net.Stack(elsewhere).interfaces[0] != face
+
+
+def test_bulk_layer_meets_every_phase_of_the_layer_next_to_it():
+    """Its face is a plane, which cuts through every phase of the layer
+    beside it. Two porous layers meet only through the phases they share."""
+    lithium = net.Phase("lithium", [LI, E])
+    foil = net.BulkLayer("foil", lithium)
+    assert foil.phases == (lithium,)
+    assert str(foil) == "foil: bulk, of lithium"
+    stack = net.Stack(foil, COATED, SEPARATOR)
+    plane = "between the foil and the negative electrode"
+    assert [str(face) for face in stack.interfaces][2:] == [
+        f"lithium | active material, {plane}",
+        f"lithium | SEI, {plane}",
+        f"lithium | electrolyte, {plane}",
+    ]
+    assert stack.neighbours(lithium) == (GRAPHITE, SEI, ELECTROLYTE)
+    # and not the phases of layers further away
+    assert net.Stack(foil, SEPARATOR, COATED).neighbours(lithium) == (ELECTROLYTE,)
+    # a phase does not meet itself across a plane
+    assert net.Stack(foil, net.BulkLayer("more foil", lithium)).interfaces == ()
+
+
+def test_stack_is_checked():
+    with pytest.raises(TypeError, match="made of layers"):
+        net.Stack([COATED, SEPARATOR])
+    with pytest.raises(ValueError, match="at least one layer"):
+        net.Stack()
+    with pytest.raises(ValueError, match="need different names"):
+        net.Stack(SEPARATOR, SEPARATOR)
+    other = net.Phase("electrolyte", [LI_ION])
+    with pytest.raises(ValueError, match="more than one phase called 'electrolyte'"):
+        net.Stack(COATED, net.PorousLayer("separator", [other]))

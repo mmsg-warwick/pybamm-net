@@ -13,14 +13,15 @@ from ..definition import (
     Reaction,
     ResolvedPhase,
     ResolvedReaction,
+    Stack,
     Unknowns,
 )
-from ..representation import PorousStack, SingleParticle
+from ..representation import Multiscale, SingleParticle
 from .porous_stack import build_porous_stack
 from .single_particle import build_single_particle
 
 #: What writes the equations of a model, for each representation.
-BUILDERS = {SingleParticle: build_single_particle, PorousStack: build_porous_stack}
+BUILDERS = {SingleParticle: build_single_particle, Multiscale: build_porous_stack}
 
 
 class Model(pybamm.lithium_ion.BaseModel):
@@ -28,7 +29,7 @@ class Model(pybamm.lithium_ion.BaseModel):
     geometry. It is a PyBaMM model, ready to be solved::
 
         model = net.Model(
-            phases=..., reactions=..., constitutive=..., representation=...
+            geometry=..., reactions=..., constitutive=..., representation=...
         )
         pybamm.Simulation(model, parameter_values=...).solve(...)
 
@@ -39,15 +40,18 @@ class Model(pybamm.lithium_ion.BaseModel):
 
     Parameters
     ----------
-    phases
-        The phases.
+    geometry
+        The layers and the phases in each, a :class:`~pybamm_net.Stack`. The
+        phases of the model are those of its geometry.
     reactions
-        The reactions. Their species must be in those phases.
+        The reactions. Their species must be in those phases, and the phases
+        of a reaction must have an interface.
     constitutive
         The laws of each phase and of each reaction.
     representation
-        How the regions are realised, such as
-        :class:`~pybamm_net.SingleParticle` or :class:`~pybamm_net.PorousStack`.
+        How the phases are resolved, such as :class:`~pybamm_net.Multiscale`,
+        which says on which scale each species moves, or
+        :class:`~pybamm_net.SingleParticle`.
     terminals
         Two charged species, each of a phase, through which the outside is
         connected to the model, such as ``(graphite[e], nmc[e])``: the
@@ -71,10 +75,12 @@ class Model(pybamm.lithium_ion.BaseModel):
         reactions and laws, without the representation and without PyBaMM.
     representation
         The representation of its geometry.
+    shape
+        The representation applied to the geometry: the role of every phase,
+        such as which phase of spheres a shell is on.
     placements
-        Where each reaction takes place, in words. It is deduced from the
-        phases of the reaction and from which regions the representation puts
-        in contact, and a reaction between phases that do not meet is refused.
+        Where each reaction takes place, in words: the interface of its
+        phases, as the representation resolves it.
     parameter_descriptions
         What each of its parameters is, under its name. A parameter of a
         reaction says which equation it is for: its value depends on the
@@ -83,7 +89,7 @@ class Model(pybamm.lithium_ion.BaseModel):
 
     def __init__(
         self,
-        phases: Iterable[Phase],
+        geometry: Stack,
         reactions: Iterable[Reaction],
         constitutive: Constitutive,
         representation,
@@ -92,7 +98,7 @@ class Model(pybamm.lithium_ion.BaseModel):
         name: str | None = None,
         default_parameter_values: pybamm.ParameterValues | None = None,
     ):
-        definition = Definition(phases, reactions, constitutive, terminals)
+        definition = Definition(geometry, reactions, constitutive, terminals)
         self._build(
             definition, representation, solve_for, name, default_parameter_values
         )
@@ -137,6 +143,7 @@ class Model(pybamm.lithium_ion.BaseModel):
         self.calc_esoh = False
         self.definition = definition
         self.representation = representation
+        self.shape = representation
         self.parameter_descriptions: dict[str, str] = {}
         self.placements: dict[Reaction, str] = {}
         self._default_parameter_values = default_values
@@ -168,7 +175,7 @@ class Model(pybamm.lithium_ion.BaseModel):
         return self.definition.unknowns
 
     def __str__(self) -> str:
-        text = f"{self.definition}\n\nRepresentation\n\n{self.representation}"
+        text = f"{self.definition}\n\nRepresentation\n\n{self.shape}"
         if self.placements:
             placed = "\n".join(
                 f"{reaction.name}: {where}"
