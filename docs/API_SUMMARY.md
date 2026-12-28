@@ -42,10 +42,14 @@ import pybamm_net as net
 model = net.FullCell()  # or net.FullCellWithSEI()
 solution = pybamm.Simulation(model).solve([0, 600])
 
-experiment = pybamm.Experiment(["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"])
+experiment = pybamm.Experiment(
+    ["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"]
+)
 values = model.default_parameter_values
 values["Electrolyte reference diffusivity [m2.s-1]"] = 0.5e-10
-solution = pybamm.Simulation(model, parameter_values=values, experiment=experiment).solve()
+solution = pybamm.Simulation(
+    model, parameter_values=values, experiment=experiment
+).solve()
 ```
 
 - `net.FullCell()`: graphite, NMC and electrolyte, with one intercalation
@@ -89,7 +93,9 @@ geometry = net.Stack(
 negative = net.Reaction(
     "negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e]
 )
-positive = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e])
+positive = net.Reaction(
+    "positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e]
+)
 
 
 # 4. Constitutive laws, by slot

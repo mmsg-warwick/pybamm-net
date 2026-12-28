@@ -96,7 +96,11 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
 - uv sync            install
 - uv run pytest      tests (-m "not slow" leaves out the month of cycling)
 - uv run ruff check . lint
+- uv run ruff format .  format (also notebooks and code blocks in the docs)
 - uv run pytest --nbmake examples   run the example notebooks
+- CI (.github/workflows/tests.yml) runs all of these on pull requests and on
+  main; .pre-commit-config.yaml runs lint and format on commit. Its ruff rev
+  is kept in step with uv.lock.
 
 ## Working rules
 - Every new function in the constitutive layer gets a unit test.
