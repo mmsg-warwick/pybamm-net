@@ -67,7 +67,7 @@ def test_cells_solve_as_they_are(cell, with_sei):
     for model in (cell, with_sei):
         solution = pybamm.Simulation(model).solve([0, 600])
         assert solution.termination == "final time"
-        assert solution["Voltage [V]"].entries[-1] == pytest.approx(3.50, abs=0.01)
+        assert solution["Voltage [V]"].entries[-1] == pytest.approx(3.65, abs=0.01)
 
 
 def test_cell_with_sei_is_the_cell_with_a_layer_added(cell, with_sei):

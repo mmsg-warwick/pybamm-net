@@ -200,8 +200,10 @@ def lattice_diffusion(
         site_concentration(phase, parameters),
         parameters.function(
             f"{Name} reference diffusivity [m2.s-1]",
-            f"Diffusivity D0 of {guest} in {phase}: the chemical diffusivity is "
-            "D0 y (1 - y) times the thermodynamic factor",
+            f"Diffusivity D0 of {guest} in {phase}, that of one {guest} on an empty "
+            "lattice: the flux is -c_max D0 y (1 - y) times the gradient of the "
+            "chemical potential, and the chemical diffusivity is D0 (1 - y) times "
+            "the thermodynamic factor",
             {f"{Name} occupancy of {guest}": y, "Temperature [K]": T},
         ),
     )

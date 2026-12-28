@@ -140,9 +140,12 @@ def built():
 @pytest.fixture(scope="module")
 def rested(built):
     """Half of a slow discharge, and a rest long enough for the particles to
-    come to equilibrium with each other through the electrolyte."""
+    come to equilibrium with each other through the electrolyte. After 20
+    hours two particles still hold both phases, and one grows at the cost of
+    the other, driven by the difference of their curvatures: it takes about
+    200 hours."""
     experiment = pybamm.Experiment(
-        ["Discharge at C/5 for 2 hours", "Rest for 20 hours"]
+        ["Discharge at C/5 for 2 hours", "Rest for 200 hours"]
     )
     return simulation(built, parameter_values(), experiment=experiment).solve()
 
@@ -210,9 +213,10 @@ def test_without_a_gap_or_a_gradient_energy_it_is_the_lattice_gas():
             for mixing in (net.LatticeGas, net.CahnHilliard)
         ]
         gaps.append(np.abs(voltages[1] - voltages[0]).max())
-    assert gaps[0] < 5e-3
-    assert gaps[1] < gaps[0] / 4
-    assert gaps[2] < gaps[1] / 4 < 2e-4
+    # 0.02 mV with 20 points, and of second order
+    assert gaps[0] < 1e-4
+    assert gaps[1] < gaps[0] / 3.5
+    assert gaps[2] < gaps[1] / 3.5
 
 
 # A cell that separates -----------------------------------------------------------
@@ -220,7 +224,7 @@ def test_without_a_gap_or_a_gradient_energy_it_is_the_lattice_gas():
 
 def test_lithium_is_conserved_through_the_separation(rested):
     assert rested.termination == "final time"
-    assert rested.t[-1] == pytest.approx(22 * 3600)
+    assert rested.t[-1] == pytest.approx(202 * 3600)
     y = rested["LFP occupancy of Li"].entries
     # the electrode starts in one phase and ends in two
     assert np.ptp(y[:, :, 0]) < 1e-12

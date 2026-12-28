@@ -8,8 +8,8 @@ takes measured properties, which the laws of a model here determine:
 * the open-circuit potential of an electrode is the equilibrium potential of
   its reaction in a reference electrolyte, from the Gibbs energy of the
   reaction and the free energies of mixing;
-* the diffusivity of a particle is the mobility of its lattice times its
-  thermodynamic factor;
+* the diffusivity of a particle is its reference diffusivity times the free
+  fraction of its sites and its thermodynamic factor, D0 (1 - y) Gamma;
 * the conductivity of the electrolyte is its charge mobility times the
   concentration, its diffusivity has its thermodynamic factor, and that
   factor is the one of the DFN.

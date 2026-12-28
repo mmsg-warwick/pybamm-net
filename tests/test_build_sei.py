@@ -15,6 +15,7 @@ from test_build_porous_stack import (
     SEPARATOR,
     Li,
     Li_ion,
+    as_in_v0_1_0,
     cell,
     constitutive,
     e,
@@ -138,9 +139,15 @@ def discharge(built):
 
 
 @pytest.fixture(scope="module")
+def stored(built):
+    """The discharge whose solution is stored, with the law of version 0.1.0."""
+    return solve(built, parameter_values(**as_in_v0_1_0()), solver=tighter())
+
+
+@pytest.fixture(scope="module")
 def storage(built):
     """A month at rest, in which the layer grows from 5 nm to 40 nm."""
-    values = parameter_values(**{"Current function [A]": 0.0})
+    values = parameter_values(**{"Current function [A]": 0.0} | as_in_v0_1_0())
     return solve(built, values, t_end=MONTH, solver=tighter())
 
 
@@ -203,7 +210,7 @@ def as_written(name: str) -> int:
 
 
 @pytest.mark.parametrize("name", SAME)
-def test_equal_to_the_cell_assembled_by_hand(discharge, name):
+def test_equal_to_the_cell_assembled_by_hand(stored, name):
     """On a 1C discharge, with a solver a hundred times tighter than
     elsewhere: the two cells are apart by its tolerance. The current in the
     layer is a difference of potentials that are nearly equal, and agrees
@@ -212,7 +219,7 @@ def test_equal_to_the_cell_assembled_by_hand(discharge, name):
     scale = np.abs(expected).max()
     tolerance = 1e-5 if name == "SEI current density [A.m-2]" else 1e-7
     np.testing.assert_allclose(
-        discharge[name].entries, expected, rtol=tolerance, atol=tolerance * scale
+        stored[name].entries, expected, rtol=tolerance, atol=tolerance * scale
     )
 
 

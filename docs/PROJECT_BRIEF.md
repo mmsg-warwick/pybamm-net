@@ -40,6 +40,7 @@ The route of Dec 10, 2026, for the record: the library was to be built against `
 6. **Bug in the NET repo:** the entropy term of `Gamma_electrode` has the wrong sign, +(ω−1)²/(ωD) where y·df/dy gives −(1−ω)²/(ωD). Its open-circuit fits use f only and are unaffected, but the particle diffusivities were fitted with that Γ. With the correct Γ the fitted Γ stays positive over the whole stoichiometry range.
 7. PyBaMM's simplifications break symbolic differentiation with respect to an expression such as c/c_max, silently dropping terms. Wrap the expression in `pybamm.NotConstant` first, as `from_ocp` does.
 8. No PyBaMM time integrator enforces variable bounds; see the numerics decision under open questions.
+9. **Slip in SEI 1 and SEI 2** (found Dec 28, 2026, in step 15c; confirmed by the author). The particle flux is printed as J = −n D\_A y f′ ∇y with D\_A = D⁰ y(1−y) (SEI 1), and N = −c\_max D\_s Γ ∇y with D\_s = D⁰ y(1−y) and Γ = y f′ (SEI 2, Eq. 8a). Both are −c\_max D⁰ y²(1−y) ∇μ: the factor y(1−y) is that of the mobility in front of ∇μ, written in front of Γ∇y, where one y is already in Γ. The standard law is −c\_max D⁰ y(1−y) ∇μ = −c\_max D⁰ (1−y) Γ ∇y: Landstorfer (2020, J. Electrochem. Soc. 167, 013518), Eqs. 34, 36 and 114, in the notation of the papers; Ferguson and Bazant (2012), Eqs. 11 and 12; Cordoba, Chandesris and Plapp (2024), Eqs. 6 to 10. D⁰ is then the diffusivity of one lithium on an empty lattice, and an ideal lattice obeys Fick's law. All three reference codes have the printed form. The library has the standard law since step 15c.
 
 ## Goals and non-goals
 
@@ -574,29 +575,91 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         )
         ```
 
-    - **One mobility.** `LatticeDiffusion` is the law of the papers, D\_ref y(1−y) Γ ∇y with Γ = y f′, which along the potential is N = −c\_max D₀ y²(1−y) ∇μ (`LatticeDiffusion.mobility`). It serves both cases. PR #1 used y(1−y), a second mobility that departs from the papers; it is not ported. So the numbers of PR #1 are not expected exactly: the spinodal, the binodal and the plateau are properties of equilibrium and do not change; the rates do, since lithium is less mobile at low filling.
+    - **One mobility, and the standard one** (changed in step 15c). `LatticeDiffusion` serves both cases, and is N = −c\_max D₀ y(1−y) ∇μ (`LatticeDiffusion.mobility`), which is the mobility of PR #1. Until step 15c it was −c\_max D₀ y²(1−y) ∇μ, as SEI 1 and SEI 2 print it (finding 9), and PR #1's mobility was taken for a departure from the papers. With the printed form a cell with an LFP-like electrode could not be charged: the lithium-poor phase has a chemical diffusivity of about D₀ y, a nearly immobile skin forms on the particles at an occupancy of 3e-4, and a charge at C/20 gave back 1.47 of 4.06 A.h. With the standard law it gives back 4.05.
     - **What ships:** the parameter set `LFP_like_NET`, whose values are illustrative, and a notebook that builds the cell from blocks. No third prebuilt cell.
     - A plain `LatticeGas` with its interaction parameter beyond the critical value (−2) is ill-posed: diffusion runs backwards in the gap and nothing sets the width of the interface. The build cannot refuse it, since the value is only known with the parameters; the docstrings of both laws say so.
     - **Open, from PR #1, and properties of the model:** the plateau of a cell sits at the spinodal, about 36 mV from the two-phase potential, because the particles separate one group at a time; it has one tooth per mesh point across the electrode; the hump after each tooth is not explained.
-    - **15a. The internal pieces** (written Dec 28, 2026). No change to the API. `PotentialBalance` in the species layer; `GradientEnergy`, `MixingFunction.g`, `LatticeGas.spinodal` and `LatticeGas.binodal` in the thermodynamics; `flat_boundary_value`; `LatticeDiffusion.mobility`; each with unit tests, and the tests of one particle built by hand (`tests/test_phase_separation.py`). What the mobility of the papers changed in those tests:
-        - a slab needs a thousand diffusion times, not a hundred, to reach the binodal to 1e-6, and a sphere must be filled over a thousand for its surface to peak at the spinodal;
-        - filled that slowly, the potential on the plateau has one sign and grows as the lithium-poor core shrinks (−0.09 to −0.16 RT), as the curvature of the interface gives. The change of sign that PR #1 reported was the overpotential of a faster filling;
-        - the potential at rest converges with the mesh (5 %, 2.6 % and 0.4 % with 1.2, 2.5 and 5 cells across the interface). The pinning on the coarsest mesh that PR #1 reported, a potential wrong by three times its value, is not seen;
-        - with ℓ = 0 and no gap the balance along μ and the present one differ by the error of the mesh, of second order, up to 1e-4 on 20 points.
+    - **15a. The internal pieces** (written Dec 28, 2026). No change to the API. `PotentialBalance` in the species layer; `GradientEnergy`, `MixingFunction.g`, `LatticeGas.spinodal` and `LatticeGas.binodal` in the thermodynamics; `flat_boundary_value`; `LatticeDiffusion.mobility`; each with unit tests, and the tests of one particle built by hand (`tests/test_phase_separation.py`). With the standard mobility the tests are those of PR #1, with one correction: a sphere is filled over a thousand diffusion times and not a hundred, and the potential on its plateau then has one sign and grows as the lithium-poor core shrinks (−0.09 to −0.16 RT), as the curvature of the interface gives. The change of sign that PR #1 reported was the overpotential of the faster filling. (As first written, for the mobility of the papers, some of these tests had other times and tolerances, and the pinning of the interface on a coarse mesh was not seen; with the standard mobility it is, as in PR #1.)
     - **15b. The law and its build for spheres** (written Dec 28, 2026). `net.CahnHilliard(guest, host)` in the slot of mixing. For a phase of spheres with it the build makes the chemical potential of the guest an unknown along the radius ("... dimensionless chemical potential of Li [-]"), writes the balance along its gradient with the mobility of `LatticeDiffusion`, takes the occupancy at the surface without a gradient, and gives the reactions the potential at the surface (`log_activity(..., potential=)`). Nothing else changes: the scales, the transport laws and the reactions are stated as for any lattice.
         - **Parameters:** "... lattice-gas interaction parameter [-]", the name that `LatticeGas` gives it, and "... gradient length [m]".
         - **Mesh:** the particles of such a phase take 40 points along the radius by default, where the others take 20: the interface has to be resolved, and its width is known only with the parameters.
         - **Checks, on a cell with graphite against 50 nm particles of a lattice gas** (`tests/test_build_phase_separation.py`; illustrative values, 8 points along each electrode):
-            - with one phase and ℓ = 0 the voltage is that of the cell with `LatticeGas`, to the error of the mesh: 2.6, 0.42 and 0.09 mV with 20, 40 and 80 points in a particle;
+            - with one phase and ℓ = 0 the voltage is that of the cell with `LatticeGas`, to the error of the mesh, which is of second order: 0.02, 0.005 and 0.001 mV with 20, 40 and 80 points in a particle (2.6, 0.42 and 0.09 mV with the mobility of the papers, before step 15c);
             - lithium is conserved through the separation, to 1e-12;
-            - after half a discharge at C/5 and 20 hours of rest every particle is in the lithium-poor phase, in the lithium-rich one, or holds both with an interface, the two phases are those of the binodal to 3e-3, and all the particles have one chemical potential (to 1e-7 at their surfaces), −0.09 RT, that of the curvature of the interface in the one particle that holds both;
+            - after half a discharge at C/5 and 200 hours of rest (after 20, two particles still hold both phases and one grows at the cost of the other) every particle is in the lithium-poor phase, in the lithium-rich one, or holds both with an interface, the two phases are those of the binodal to 3e-3, and all the particles have one chemical potential (to 1e-7 at their surfaces), −0.09 RT, that of the curvature of the interface in the one particle that holds both;
             - the equilibrium potential of the reaction is that of the potential at the surface, which differs from the mixing function at the occupancy there by more than 0.1 RT while the particles separate.
         - **Not checked on the cell:** that the free energy never rises at rest. That is checked on one particle (step 15a); on a cell it needs the free energy of every phase and of the reactions, which the build does not write.
         - **Refused, by name:** `CahnHilliard` in a phase that is not resolved as spheres, and in the spheres under a shell.
         - **Seen, and a property of the values:** at 1C the surface of a particle saturates before the electrode is full. The lithium-rich phase spans 0.988 to 1, so little lithium can diffuse through it with a diffusivity of 5.9e-18 m2/s in 50 nm. The voltage then falls steeply, and the cut-off of a parameter set has to stop the solve before the occupancy reaches its bound. For step 15c.
-    - **15c. The parameter set, the notebook and the tests of the cell.**
+    - **15c. The parameter set, the notebook and the tests of the cell** (in progress, Dec 28, 2026).
+        - **The law of `LatticeDiffusion` is the standard one** (finding 9, and "One mobility" above). What it carried with it:
+            - `LGM50_NET` keeps its reference diffusivities, which were fitted with the printed form and are not refitted: lithium diffuses faster in its particles, by the inverse of the occupancy. `FullCell` at 1C is at 3.66 V after 600 s (3.50 V before) and stops at 1516 s, when the surface of the NMC fills.
+            - The stored solutions of `v0.1.0` are compared with a reference diffusivity that is the function D₀ y, which gives the old law exactly (`as_in_v0_1_0` in `tests/test_build_porous_stack.py`).
+            - The parameters of the DFN (`net.dfn_parameter_values`) follow the law by themselves: the diffusivity of a particle is D₀ (1 − y) Γ.
+        - **`LFP_like_NET`** (`pybamm_net.parameters.lfp_like_net`), with a constant reference diffusivity. On 8 points along each electrode, between 3.0 and 3.5 V: 4.06 A.h discharged and 4.05 charged back at C/20, 3.87 and 3.65 at C/5, 2.85 and 0.89 at 1C.
+        - A cell at rest is not on the potential of its two-phase state unless a particle holds both phases: particles that are each in one phase share a chemical potential anywhere between the two spinodal potentials, 37 mV either side.
+        - Not written yet: the notebook, and the tests of a cycle (plateau, hysteresis, teeth).
 
 Read, do not copy, the reference code when stuck.
+
+## Roadmap: other chemistries and devices (written Dec 28, 2026)
+
+An assessment of what the library needs to model cells other than lithium-ion, and devices other than batteries. It is not a list of steps and its order is not decided. The steps above come first.
+
+**How it was judged.** From the API and from what the build refuses. Four definitions were tried: sodium-ion built, and nickel-metal hydride, dual-ion and a single-ion solid electrolyte were refused, for the reasons given below. An electrolyte with a +2 cation was refused by `SolvationMixture` before a definition could be made. No model was solved, and nothing else was tried.
+
+**Two kinds of gap.** A gap is a *component* if it fits the current structure: a law in a slot that exists, an entry in the scale separation, or something that the API declares and the build refuses. It is *structural* if it needs something that the structure does not have.
+
+**Components**
+
+| Component | Where it fits | Unlocks |
+| --- | --- | --- |
+| The build of `BulkLayer` | geometry; declared, refused by the representation | lithium metal, half cells, anode-free cells, solid-state cells |
+| Laws of mixing and of transport for N species | slots `mixing` and `transport` | the electrolytes of Li-S and lithium-air, additives, two salts |
+| Salts of unequal charges | `SolvationMixture`, which refuses +2 with −1 | insertion of magnesium, zinc, calcium |
+| The choice of the species that is solved for (`solve_for=`) | planned; a reaction may not use the species that balances the charge | nickel-metal hydride, dual-ion cells, a desalination battery in batch |
+| A law of mixing for a phase of fixed composition | slot `mixing`; today a phase with no composition to solve for is refused | single-ion solid electrolytes, pure solids, membranes |
+| Two phases of spheres in a layer | scale separation | blends, such as silicon with graphite |
+| Kinetics without charge transfer, and reactions within a phase | slot `kinetics`, and the placement of a reaction | the chemistry of polysulfides, any homogeneous reaction |
+| More than one effective medium in a stack | scale separation | membranes, composite solid electrolytes |
+| A law of mixing for micropores that store charge | slot `mixing` | supercapacitors, lithium-ion capacitors, capacitive deionisation |
+
+The last is an idea that has not been tried: a double layer written as a micropore phase that holds the ions and the electronic charge and is neutral as a whole, which ions enter by reactions at equilibrium. If it does not work, supercapacitors need interfaces with a state of their own, which is structural.
+
+**Structural**
+
+- **Solids that form and are consumed** (precipitation and dissolution): an entry in the scale separation beside `Spheres` and `Shells`, with a volume fraction and an area that change, and nucleation. Growth alone is close to `Shells`. A solid that is consumed under its deposit is harder.
+- **Reactions that do not conserve volume.** The slot `volume` exists, but any law other than `VolumeConserving` makes the electrolyte flow: the pressure and the velocity become unknowns.
+- **Reactions among three phases.** The definition accepts them. Where one takes place is a question for the geometry.
+- **Open boundaries:** feeds, reservoirs and flow through the cell. Every model today is a closed stack between two terminals.
+- **A gas phase.** A compressible law fits the slot `mechanics`; the transport of the gas and its feed are new.
+- **The base class.** `net.Model` is a `pybamm.lithium_ion.BaseModel` (see "Phase 1 scope"), which is wrong for every cell below that is not lithium-ion. It did not stop the sodium-ion cell from building.
+
+**Where each cell stands**
+
+| Cell | Needs |
+| --- | --- |
+| Sodium-ion, potassium-ion | a parameter set. Hard carbon as one measured open-circuit potential; its two mechanisms need a law of mixing with two populations of sites |
+| Phase-separating electrodes | step 15 |
+| Lithium metal, half cells, solid-state | `BulkLayer`; the law for a fixed composition for a single-ion electrolyte |
+| Nickel-metal hydride, dual-ion | `solve_for=` |
+| Insertion of multivalent ions | salts of unequal charges |
+| Blends | two phases of spheres in a layer |
+| Supercapacitors | the law for micropores, if the idea works |
+| Li-S | components (N species, lithium metal, kinetics without charge) and solids that form and are consumed |
+| Lithium-air | components (N species, lithium metal) and a boundary that is open to oxygen. The film of Li2O2 may reuse `Shells` and `ForwardOnly` |
+| Lead acid | none of the components and three of the structural pieces: solids that form and are consumed, reactions among three phases, and flow. Its electrolyte is binary and it has no microscale |
+
+**Devices that do not store energy**, in brief:
+
+- A desalination battery in batch is the dual-ion cell.
+- Capacitive deionisation follows supercapacitors, with flow for continuous operation.
+- Electrodialysis, redox flow batteries and continuous desalination: components (membranes, N species) and open boundaries with flow.
+- Fuel cells and electrolysers: the same and a gas phase.
+- Perovskite cells and other mixed conductors: `BulkLayer` and Poisson's equation in the slot `charge`.
+- Reverse osmosis is outside the shape of the library: it has no electrodes and is driven by a pressure.
+
+The actions are listed in issue #5 of the repository, to be split into issues.
 
 ## Open questions
 

@@ -121,9 +121,7 @@ WIDTH = GradientEnergy(MIXING, LENGTH).interface_width()
 def slab():
     """A slab started inside the spinodal and left alone, on 80 cells: five
     across the interface."""
-    # ten times the hundred that the interface needs to form: with the mobility
-    # y^2 (1 - y) the lithium-poor phase is slow to reach its composition
-    return solve(particle(80, planar=True), 1000 * TAU)
+    return solve(particle(80, planar=True), 100 * TAU)
 
 
 @pytest.fixture(scope="module")
@@ -275,15 +273,13 @@ def test_monotone_without_gradient_energy_is_the_present_balance(beta):
     # the profile is not flat: this is a test of the transport
     assert np.ptp(present[:, -1]) > 0.01
     new = solve(particle(length=0.0, **arguments), 2 * TAU)["y"].entries
-    # to the error of the mesh, which test_monotone_limit_converges_with_the_mesh
-    # shows to be of second order
-    np.testing.assert_allclose(new, present, rtol=0, atol=5e-5)
+    np.testing.assert_allclose(new, present, rtol=0, atol=1e-5)
     # ... and a gradient length that tends to zero tends to it
     differences = [
         np.abs(solve(particle(length=length, **arguments), 2 * TAU)["y"].entries - new)
         for length in (1e-9, 1e-10)
     ]
-    assert differences[1].max() < 0.02 * differences[0].max() < 2e-4
+    assert differences[1].max() < 0.02 * differences[0].max() < 1e-4
 
 
 def test_monotone_limit_converges_with_the_mesh():
@@ -295,7 +291,7 @@ def test_monotone_limit_converges_with_the_mesh():
         present = solve(particle(n_points, potential=False, **arguments), 2 * TAU)
         new = solve(particle(n_points, length=0.0, **arguments), 2 * TAU)
         gaps.append(np.abs(new["y"].entries - present["y"].entries).max())
-    assert gaps[0] < 2e-4
+    assert gaps[0] < 2e-5
     # second order
     assert gaps[1] < gaps[0] / 3
     assert gaps[2] < gaps[1] / 3
@@ -304,10 +300,11 @@ def test_monotone_limit_converges_with_the_mesh():
 # The mesh -----------------------------------------------------------------------
 
 
-def test_the_potential_at_rest_converges_with_the_mesh():
+def test_the_interface_needs_two_and_a_half_cells():
     # The chemical potential of a separated sphere at rest, against 160 cells
-    # (ten across the interface): within 1 % with five cells across the
-    # interface, 4 % with 2.5 and 8 % with 1.2.
+    # (ten across the interface). From 2.5 cells across the interface it is
+    # within 3 %; with 1.2 the interface is pinned to the mesh and the
+    # potential is wrong by three times its value.
     def potential(n_points):
         solution = solve(particle(n_points), 400 * TAU, n_times=3)
         return solution["mu"].entries[0, -1]
@@ -317,7 +314,6 @@ def test_the_potential_at_rest_converges_with_the_mesh():
     assert cells[20] < 1.3
     assert 2.4 < cells[40] < 2.6
     assert cells[80] > 4.9
-    errors = [abs(potential(n) - reference) / abs(reference) for n in (20, 40, 80)]
-    assert errors[2] < 0.01
-    assert errors[2] < errors[1] < 0.04
-    assert errors[1] < errors[0] < 0.08
+    assert abs(potential(80) - reference) < 0.005 * abs(reference)
+    assert abs(potential(40) - reference) < 0.03 * abs(reference)
+    assert abs(potential(20) - reference) > 3 * abs(reference)
