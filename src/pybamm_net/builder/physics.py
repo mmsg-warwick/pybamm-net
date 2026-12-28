@@ -10,6 +10,7 @@ from .. import constitutive
 from ..constitutive.thermodynamics import F, R
 from ..definition import (
     ButlerVolmer,
+    CahnHilliard,
     Conduction,
     Constituent,
     ForwardOnly,
@@ -113,7 +114,7 @@ def mixing_function(
             return pybamm.FunctionParameter(name, {f"{argument} of {law.guest}": y})
 
         return constitutive.from_ocp(potential, T)
-    if isinstance(law, LatticeGas):
+    if isinstance(law, LatticeGas | CahnHilliard):
         return constitutive.LatticeGas(
             beta=parameters(
                 f"{title(phase.name)} lattice-gas interaction parameter [-]",
@@ -150,6 +151,26 @@ def mixing_function(
             ),
         )
     raise not_built(f"{law} of phase {phase.name!r}")
+
+
+def gradient_energy(
+    resolved: ResolvedPhase, mixing: constitutive.MixingFunction, parameters: Parameters
+) -> constitutive.GradientEnergy | None:
+    """The gradient energy of a phase whose law of mixing has one, with its
+    parameter, and None for a phase whose chemical potentials are functions
+    of its composition alone."""
+    law, phase = resolved.laws.mixing, resolved.phase
+    if not isinstance(law, CahnHilliard):
+        return None
+    return constitutive.GradientEnergy(
+        mixing,
+        parameters(
+            f"{title(phase.name)} gradient length [m]",
+            f"Gradient length l of the free energy of {phase}, which has the "
+            f"term l^2 / 2 |grad y|^2 in the occupancy y of {law.guest}; it sets "
+            "the width of the interface between the two phases",
+        ),
+    )
 
 
 def site_concentration(phase: Phase, parameters: Parameters):
@@ -252,10 +273,13 @@ def log_activity(
     resolved: ResolvedPhase,
     mixing: constitutive.MixingFunction,
     y,
+    potential=None,
 ):
     """Logarithm of the activity of a species of a phase at the occupancy y.
 
-    * The species whose occupancy is y has the mixing function f(y).
+    * The species whose occupancy is y has the mixing function f(y), or
+      ``potential`` where its chemical potential, in units of R T, is not a
+      function of y alone: that of a phase with a gradient energy.
     * So does a species that balances its charge: by electroneutrality the two
       have the same occupancy (the anion of an electrolyte).
     * A species that balances a charge that is fixed has a fixed occupancy
@@ -265,13 +289,14 @@ def log_activity(
     """
     species, law = constituent.species, resolved.laws.mixing
     (unknown,) = resolved.unknowns.compositions
+    of_unknown = mixing.f(y) if potential is None else potential
     if species == unknown:
-        return mixing.f(y)
+        return of_unknown
     if species == law.filler:
         declared = mixing.species_log_activities(y)
         role = "solvent" if isinstance(law, SolvationMixture) else None
         return declared.get(role, 0.0)
-    return mixing.f(y) if unknown.charge * species.charge < 0 else 0.0
+    return of_unknown if unknown.charge * species.charge < 0 else 0.0
 
 
 @dataclass(frozen=True)

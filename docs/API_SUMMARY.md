@@ -231,7 +231,7 @@ See `src/pybamm_net/prebuilt/cells.py`, which is both cells written this way.
 
 | Slot | Laws | What it fixes |
 | --- | --- | --- |
-| `mixing` | `LatticeGas`, `RedlichKister`, `SolvationMixture`, `MeasuredMixing` | the free energy of mixing, and which species carry volume |
+| `mixing` | `LatticeGas`, `CahnHilliard`, `RedlichKister`, `SolvationMixture`, `MeasuredMixing` | the free energy of mixing, and which species carry volume |
 | `mechanics` | `Incompressible` | the species that fills the rest |
 | `charge` | `Electroneutral` | the species that balances the charge |
 | `transport` | `LatticeDiffusion`, `TwoCarrierTransport`, `Conduction`, `Immobile` | the flux of every species |
