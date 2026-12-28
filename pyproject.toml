@@ -37,7 +37,13 @@ LGM50_NET = "pybamm_net.parameters.lgm50_net:get_parameter_values"
 LGM50_NET_SEI = "pybamm_net.parameters.lgm50_net_sei:get_parameter_values"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "nbmake>=1.5", {include-group = "docs"}]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "nbmake>=1.5",
+    "pre-commit>=4",
+    {include-group = "docs"},
+]
 docs = ["matplotlib>=3.8", "ipykernel>=6", "nbclient>=0.10"]
 
 [tool.hatch]

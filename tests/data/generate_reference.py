@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pybamm
+from pybamm_net.assembly import FullCell, FullCellWithSEI
 from pybamm_net.reactions.sei2 import (
     ELECTRON_TRANSFER,
     FORMATION,
@@ -29,7 +30,6 @@ from pybamm_net.reactions.sei2 import (
 )
 from pybamm_net.species.sei2 import ACTIVE_MATERIAL, ELECTROLYTE, SEI
 
-from pybamm_net.assembly import FullCell, FullCellWithSEI
 from pybamm_net.constitutive import (
     LatticeGas,
     RedlichKister,

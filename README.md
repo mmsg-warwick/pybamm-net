@@ -53,8 +53,15 @@ Requires Python 3.11 to 3.15 and PyBaMM 26.12 or later.
 ```bash
 uv run pytest        # tests
 uv run ruff check .  # lint
+uv run ruff format .  # format, also the code in the notebooks and in the docs
 uv run pytest --nbmake examples  # run the example notebooks
+uv run pre-commit install  # once: lint and format on every commit
 ```
+
+The same checks run on GitHub for every pull request and on `main`
+(`.github/workflows/tests.yml`): lint and format, the tests on Linux with
+Python 3.11 and 3.15, the two ends of the range that PyBaMM supports, the
+fast tests on macOS and Windows, and the example notebooks.
 
 ## Layout
 

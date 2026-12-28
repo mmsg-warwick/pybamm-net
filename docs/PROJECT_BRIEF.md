@@ -196,8 +196,16 @@ import pybamm
 import pybamm_net as net
 
 # 1. Species and phases: what there is
-lattice, Li, e = net.Species("lattice", charge=1), net.Species("Li"), net.Species("e-", charge=-1)
-solvent, Li_ion, anion = net.Species("solvent"), net.Species("Li+", charge=1), net.Species("anion", charge=-1)
+lattice, Li, e = (
+    net.Species("lattice", charge=1),
+    net.Species("Li"),
+    net.Species("e-", charge=-1),
+)
+solvent, Li_ion, anion = (
+    net.Species("solvent"),
+    net.Species("Li+", charge=1),
+    net.Species("anion", charge=-1),
+)
 
 graphite = net.Phase("graphite", [lattice, Li, e])
 nmc = net.Phase("NMC", [lattice, Li, e])
@@ -212,19 +220,31 @@ geometry = net.Stack(
 )
 
 # 3. Couplings, in the anodic direction
-intercalation_n = net.Reaction("negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e])
-intercalation_p = net.Reaction("positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e])
+intercalation_n = net.Reaction(
+    "negative intercalation", graphite[Li] >> electrolyte[Li_ion] + graphite[e]
+)
+intercalation_p = net.Reaction(
+    "positive intercalation", nmc[Li] >> electrolyte[Li_ion] + nmc[e]
+)
 
 # 4. Constitutive
 laws = net.Constitutive(
     {
         graphite: net.PhaseLaws(
             mixing=net.RedlichKister(Li, lattice, terms=13),
-            transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+            transport=[
+                net.LatticeDiffusion(Li),
+                net.Conduction(e),
+                net.Immobile(lattice),
+            ],
         ),
         nmc: net.PhaseLaws(
             mixing=net.RedlichKister(Li, lattice, terms=9),
-            transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+            transport=[
+                net.LatticeDiffusion(Li),
+                net.Conduction(e),
+                net.Immobile(lattice),
+            ],
         ),
         electrolyte: net.PhaseLaws(
             mixing=net.SolvationMixture(solvent, Li_ion, anion),
@@ -259,7 +279,9 @@ model = net.Model(
     terminals=(graphite[e], nmc[e]),
 )
 values = pybamm.ParameterValues(net.parameter_sets["LGM50_NET"]())
-experiment = pybamm.Experiment(["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"])
+experiment = pybamm.Experiment(
+    ["Discharge at C/2 for 20 minutes", "Rest for 10 minutes"]
+)
 simulation = pybamm.Simulation(model, parameter_values=values, experiment=experiment)
 ```
 
@@ -279,10 +301,14 @@ negative = net.PorousLayer(
 
 # These four replace negative intercalation. Formation runs one way only, and
 # is written the way it runs.
-inner_intercalation = net.Reaction("SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e])
+inner_intercalation = net.Reaction(
+    "SEI intercalation", graphite[Li] >> sei[Li_ion] + graphite[e]
+)
 electron_transfer = net.Reaction("electron transfer", sei[e] >> graphite[e])
 ion_transfer = net.Reaction("ion transfer", sei[Li_ion] >> electrolyte[Li_ion])
-formation = net.Reaction("formation", electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product])
+formation = net.Reaction(
+    "formation", electrolyte[Li_ion] + electrolyte[solvent] + sei[e] >> sei[product]
+)
 
 # Laws for the new phase and reactions, added to those of the cell
 #     sei: net.PhaseLaws(
