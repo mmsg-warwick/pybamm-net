@@ -152,10 +152,14 @@ SAME = (
 
 @pytest.mark.parametrize("name", SAME)
 def test_equal_to_the_cell_assembled_by_hand(discharge, name):
+    # The stored solution was computed on one machine. On another system or
+    # version of Python the solver takes other steps, and the two differ by
+    # its tolerance (1e-8), amplified in the current densities, which follow
+    # from differences of potentials: up to 1.5e-6 of the scale was seen.
     expected = REFERENCE[f"cell: {name}"]
     scale = np.abs(expected).max()
     np.testing.assert_allclose(
-        discharge[name].entries, expected, rtol=1e-9, atol=1e-9 * scale
+        discharge[name].entries, expected, rtol=1e-5, atol=1e-5 * scale
     )
 
 
