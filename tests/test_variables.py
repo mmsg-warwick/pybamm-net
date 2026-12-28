@@ -6,6 +6,7 @@ from pybamm_net.constitutive import (
     LatticeGas,
     SolvationMixture,
     bound_events,
+    flat_boundary_value,
     occupancy,
 )
 from pybamm_net.geometry import Domain
@@ -75,3 +76,32 @@ def test_initial_condition_outside_bounds_is_rejected():
     model.initial_conditions = {next(iter(model.rhs)): pybamm.Scalar(0.6)}
     with pytest.raises(pybamm.ModelError, match="outside of variable bounds"):
         pybamm.IDAKLUSolver().solve(model, [0, 0.1])
+
+
+def test_flat_boundary_value_is_that_of_the_last_cell():
+    domain = Domain.particle("negative particle")
+    y = occupancy("y", LatticeGas(), domain)
+    model = pybamm.BaseModel()
+    model.rhs = {y: pybamm.Scalar(0) * y}
+    # an interface next to the surface: full in the last cell, empty before it
+    r = domain.spatial_variable
+    model.initial_conditions = {y: 0.01 + 0.98 * (r > 0.9)}
+    model.variables = {
+        "flat": flat_boundary_value(y),
+        "flat, left": flat_boundary_value(y, "left"),
+        "extrapolated": pybamm.surf(y),
+    }
+    mesh = pybamm.Mesh(
+        pybamm.Geometry(domain.geometry(0, 1)),
+        {domain.name: pybamm.Uniform1DSubMesh},
+        {domain.spatial_variable: 10},
+    )
+    pybamm.Discretisation(mesh, {domain.name: pybamm.FiniteVolume()}).process_model(
+        model
+    )
+    solution = pybamm.IDAKLUSolver().solve(model, [0, 1])
+    values = {name: solution[name].entries[0] for name in model.variables}
+    assert values["flat"] == pytest.approx(0.99)
+    assert values["flat, left"] == pytest.approx(0.01)
+    # a line through the last two cells leaves the domain of the mixing function
+    assert values["extrapolated"] == pytest.approx(0.99 + 0.98 / 2)

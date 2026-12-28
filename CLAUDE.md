@@ -24,11 +24,14 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   net.FullCell() and net.FullCellWithSEI() are the prebuilt cells
   (pybamm_net.prebuilt), thin subclasses of net.Model that only pass it
   data, with the parameter sets LGM50_NET and LGM50_NET_SEI.
-- State: on branch api-redesign, the redesign (step 14 of the brief) is
-  complete through 14h: 14g (ForwardOnly) and 14h (net.Stack, BulkLayer,
-  PorousLayer with stated interfaces, phases without regions; net.Multiscale
-  with Spheres, Shells, EffectiveMedium). Not built yet: bulk layers, blends (two phases of spheres in a
-  layer), a macroscale in more than one dimension. In 14f the old API (the
+- State: the redesign (step 14 of the brief) is merged in main, complete
+  through 14h. On branch phase-separation, step 15 (phase separation, the
+  port of PR #1) is at 15a: the internal pieces (PotentialBalance,
+  GradientEnergy), with no law in the API yet. In step 14: 14g (ForwardOnly)
+  and 14h (net.Stack, BulkLayer, PorousLayer with stated interfaces, phases
+  without regions; net.Multiscale with Spheres, Shells, EffectiveMedium).
+  Not built yet: bulk layers, blends (two phases of spheres in a layer), a
+  macroscale in more than one dimension. In 14f the old API (the
   monolithic cells of package assembly, GrowthLimitedSEI, the Chen2020 sets,
   measured transport) was removed.
 - Checks that stand in for the paper code: conservation; PyBaMM's DFN through

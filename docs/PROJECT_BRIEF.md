@@ -358,7 +358,7 @@ Interfaces
 - **The charge of the lattice: checked** against SEI 2, Table 1 (Dec 19, 2026). The active material is "lattice, e⁻, intercalated Li" with the "lattice charge balanced by electrons", and the mobile species has z = 0. So lithium is neutral, and the lattice carries the charge that the electrons balance. The table gives no number for it: +1 per electron is the convention of the target scripts, and nothing numerical depends on it. The count needs a charged lattice: with a neutral one, electroneutrality would leave the electrons nothing to balance, and the specification refuses the phase. The same table calls the solid of the SEI a "product lattice", and Section 2.3 says that "both solid phases carry immobile lattices", which is what `Immobile(lattice)` and `Immobile(product)` state.
 - Laws from measurements: settled in steps 14e and 14f. An open-circuit potential is a law of mixing, `MeasuredMixing`; there are no measured transport laws.
 - Interfaces between a neutral and a non-neutral phase, and between phases with different mechanics: not designed.
-- PR #1 (phase separation): to be ported to the new API, now that the old one is gone.
+- PR #1 (phase separation): ported to the new API in step 15.
 
 **What this replaces above.**
 
@@ -564,6 +564,27 @@ Example notebooks for each feature are in `examples/`, saved with their outputs 
         - **Scales are checked against the laws** (`check_scales` in the builder): a species that a transport law moves needs a scale, a species that no law moves takes none, and a statement that has no equations (a potential on the microscale of spheres, lithium on the macroscale, a species on both) is refused by name.
         - **The equations did not change**, so the checks are those of step 14f: the stored solutions of `v0.1.0`, the DFN (0.625, 0.313 and 0.157 mV with 20, 40 and 80 cells per electrode), and conservation. Both prebuilt cells give the same voltages as before the step.
         - Notebooks 02 to 07, `docs/API_SUMMARY.md` and the README are rewritten for it.
+15. **Phase separation** (the port of PR #1, which was written for the old API; decided Dec 28, 2026). In a material that separates into two phases the chemical potential of the guest is an unknown field of its own, μ = f(y) − ℓ² ∇²y, the balance runs along its gradient, N = −M ∇μ, and a reaction takes μ at the surface.
+    - **The law is a law of mixing of its own**, `net.CahnHilliard(guest, host)`: a lattice gas with a gradient energy, with the interaction parameter and the gradient length as parameters. It is not a wrapper around another law of mixing: the build needs the spinodal and the binodal, which exist for the lattice gas alone, and "a lattice gas that separates" is one modelling choice. Nothing new is said about transport:
+
+        ```python
+        lfp: net.PhaseLaws(
+            mixing=net.CahnHilliard(Li, lattice),
+            transport=[net.LatticeDiffusion(Li), net.Conduction(e), net.Immobile(lattice)],
+        )
+        ```
+
+    - **One mobility.** `LatticeDiffusion` is the law of the papers, D\_ref y(1−y) Γ ∇y with Γ = y f′, which along the potential is N = −c\_max D₀ y²(1−y) ∇μ (`LatticeDiffusion.mobility`). It serves both cases. PR #1 used y(1−y), a second mobility that departs from the papers; it is not ported. So the numbers of PR #1 are not expected exactly: the spinodal, the binodal and the plateau are properties of equilibrium and do not change; the rates do, since lithium is less mobile at low filling.
+    - **What ships:** the parameter set `LFP_like_NET`, whose values are illustrative, and a notebook that builds the cell from blocks. No third prebuilt cell.
+    - A plain `LatticeGas` with its interaction parameter beyond the critical value (−2) is ill-posed: diffusion runs backwards in the gap and nothing sets the width of the interface. The build cannot refuse it, since the value is only known with the parameters; the docstrings of both laws say so.
+    - **Open, from PR #1, and properties of the model:** the plateau of a cell sits at the spinodal, about 36 mV from the two-phase potential, because the particles separate one group at a time; it has one tooth per mesh point across the electrode; the hump after each tooth is not explained.
+    - **15a. The internal pieces** (written Dec 28, 2026). No change to the API. `PotentialBalance` in the species layer; `GradientEnergy`, `MixingFunction.g`, `LatticeGas.spinodal` and `LatticeGas.binodal` in the thermodynamics; `flat_boundary_value`; `LatticeDiffusion.mobility`; each with unit tests, and the tests of one particle built by hand (`tests/test_phase_separation.py`). What the mobility of the papers changed in those tests:
+        - a slab needs a thousand diffusion times, not a hundred, to reach the binodal to 1e-6, and a sphere must be filled over a thousand for its surface to peak at the spinodal;
+        - filled that slowly, the potential on the plateau has one sign and grows as the lithium-poor core shrinks (−0.09 to −0.16 RT), as the curvature of the interface gives. The change of sign that PR #1 reported was the overpotential of a faster filling;
+        - the potential at rest converges with the mesh (5 %, 2.6 % and 0.4 % with 1.2, 2.5 and 5 cells across the interface). The pinning on the coarsest mesh that PR #1 reported, a potential wrong by three times its value, is not seen;
+        - with ℓ = 0 and no gap the balance along μ and the present one differ by the error of the mesh, of second order, up to 1e-4 on 20 points.
+    - **15b. The law and its build for spheres.** `net.CahnHilliard`, the balance along μ, the reaction reading μ at the surface, parameter names and events. Checks on one electrode: conservation, free energy never rising at rest, separation into the binodal. Refused where it is not built.
+    - **15c. The parameter set, the notebook and the tests of the cell.**
 
 Read, do not copy, the reference code when stuck.
 

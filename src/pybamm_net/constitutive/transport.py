@@ -249,7 +249,9 @@ class LatticeDiffusion:
         N = -c_max D0 y (1 - y) Gamma grad y.
 
     The factor y (1 - y) is the mobility of a lattice gas: both an empty and a
-    full lattice hinder the motion of lithium.
+    full lattice hinder the motion of lithium. Since Gamma = y df/dy, the same
+    flux along the gradient of the chemical potential mu = f(y), in units of
+    R T, is N = -c_max D0 y^2 (1 - y) grad mu.
 
     Parameters
     ----------
@@ -264,6 +266,15 @@ class LatticeDiffusion:
     mixing: MixingFunction
     c_max: Any
     D0: Any
+
+    def mobility(self, y):
+        """Coefficient M = c_max D0 y^2 (1 - y) of -grad mu in the molar flux
+        [mol.m-1.s-1], with mu the chemical potential in units of R T. Where
+        mu is the mixing function alone, M grad mu is
+        :meth:`gradient_coefficient` times grad y, since Gamma = y df/dy. In
+        a phase with a gradient energy mu is not a function of y, and the
+        flux is written with this."""
+        return self.c_max * self.D0 * y**2 * (1 - y)
 
     def diffusivity(self, y):
         """Chemical diffusivity D0 y (1 - y) Gamma [m2.s-1]."""
