@@ -36,10 +36,9 @@ The notebooks in [examples/](examples/) show each feature, with their outputs:
 | [01-quick-start](examples/01-quick-start.ipynb) | the prebuilt cells: a discharge, parameters, experiments, a month of SEI growth |
 | [02-declaring-a-model](examples/02-declaring-a-model.ipynb) | species, phases, the layers they are mixed in, and reactions written as equations |
 | [03-the-laws-of-a-model](examples/03-the-laws-of-a-model.ipynb) | the constitutive laws of each phase and reaction, by slot, and what they leave to solve for |
-| [04-building-a-particle](examples/04-building-a-particle.ipynb) | the smallest model made from a definition: one particle in a reservoir |
-| [05-building-a-cell](examples/05-building-a-cell.ipynb) | the cell from its blocks: porous layers, the scale separation, terminals, parameters, experiments |
-| [06-a-layer-that-grows](examples/06-a-layer-that-grows.ipynb) | the SEI as an addition to the cell: a third phase in shells, four reactions, growth and volume |
-| [07-a-cell-and-the-dfn](examples/07-a-cell-and-the-dfn.ipynb) | the Doyle-Fuller-Newman model that a cell amounts to, and a free energy of mixing read off an open-circuit potential |
+| [04-building-a-cell](examples/04-building-a-cell.ipynb) | the cell from its blocks: porous layers, the scale separation, terminals, parameters, experiments |
+| [05-a-layer-that-grows](examples/05-a-layer-that-grows.ipynb) | the SEI as an addition to the cell: a third phase in shells, four reactions, growth and volume |
+| [06-a-cell-and-the-dfn](examples/06-a-cell-and-the-dfn.ipynb) | the Doyle-Fuller-Newman model that a cell amounts to, and a free energy of mixing read off an open-circuit potential |
 
 ## Install
 

@@ -62,9 +62,15 @@ class Definition:
         self.reactions = tuple(reactions)
         for reaction in self.reactions:
             if not isinstance(reaction, Reaction):
+                name = getattr(reaction, "name", None)
+                got = (
+                    f"the {type(reaction).__name__} {name!r}"
+                    if isinstance(name, str)
+                    else repr(reaction)
+                )
                 msg = (
-                    f"The reactions of a model are Reactions, not {reaction!r}. "
-                    "Its phases are those of its geometry and are not given again"
+                    "The reactions of a model are Reactions, such as "
+                    f"net.Reaction(name, equation); got {got}"
                 )
                 raise TypeError(msg)
         self.constitutive = constitutive

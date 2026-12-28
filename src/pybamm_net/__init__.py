@@ -38,7 +38,6 @@ from .representation import (
     EffectiveMedium,
     Multiscale,
     Shells,
-    SingleParticle,
     Spheres,
 )
 
@@ -79,7 +78,6 @@ __all__ = [
     "ReactionLaws",
     "RedlichKister",
     "Shells",
-    "SingleParticle",
     "SolvationMixture",
     "Species",
     "Spheres",

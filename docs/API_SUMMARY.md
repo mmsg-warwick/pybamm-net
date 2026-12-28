@@ -265,10 +265,8 @@ reaction between phases that have no interface is refused.
   macroscale (a potential that is uniform within a particle); in shells, both
   carriers on the microscale; in the effective medium, both on the
   macroscale. Other statements are refused by name.
-- `SingleParticle(sphere, reservoir)`: one particle of a phase in a reservoir
-  of another that keeps its composition, at a given potential. It is a
-  reduction of a multiscale model, kept as a representation of its own for
-  now.
+- Reduced models (SPMe, SPM) are not built: the library builds DFN-type
+  models.
 
 **Model** (`pybamm_net.Model`)
 
@@ -329,5 +327,5 @@ A model says so when it meets one of these:
 
 ## Examples
 
-`examples/01-quick-start.ipynb` to `examples/07-a-cell-and-the-dfn.ipynb`,
+`examples/01-quick-start.ipynb` to `examples/06-a-cell-and-the-dfn.ipynb`,
 listed in the README.

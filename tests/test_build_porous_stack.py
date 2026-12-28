@@ -10,6 +10,7 @@ import pytest
 
 import pybamm_net as net
 from pybamm_net import constitutive as laws_of
+from pybamm_net.builder import Parameters, title
 from pybamm_net.constitutive.thermodynamics import F, R
 from pybamm_net.parameters import lgm50_net
 
@@ -101,6 +102,7 @@ def cell(reactions=ANODIC, terminals=(graphite[e], nmc[e]), **changes):
         constitutive=changes.get("constitutive", constitutive()),
         representation=changes.get("representation", multiscale()),
         terminals=terminals,
+        **{k: v for k, v in changes.items() if k in ("name", "solve_for")},
     )
 
 
@@ -502,31 +504,6 @@ def test_stack_needs_terminals():
         cell(terminals=None)
 
 
-def test_single_particle_takes_no_terminals():
-    reaction = net.Reaction("intercalation", ANODIC[0].equation)
-    with pytest.raises(ValueError, match="no terminals"):
-        net.Model(
-            geometry=net.Stack(NEGATIVE),
-            reactions=[reaction],
-            constitutive=net.Constitutive(
-                {
-                    graphite: net.PhaseLaws(
-                        mixing=net.LatticeGas(Li, lattice),
-                        transport=[
-                            net.LatticeDiffusion(Li),
-                            net.Conduction(e),
-                            net.Immobile(lattice),
-                        ],
-                    ),
-                    electrolyte: constitutive().of_phase(electrolyte).laws,
-                },
-                defaults=DEFAULTS,
-            ),
-            representation=net.SingleParticle(graphite, electrolyte),
-            terminals=(graphite[e], electrolyte[Li_ion]),
-        )
-
-
 @pytest.mark.parametrize(
     ("terminals", "error", "message"),
     [
@@ -689,3 +666,93 @@ def test_spheres_must_meet_the_medium():
 def test_scale_separation_is_checked(make, error, message):
     with pytest.raises(error, match=message):
         make()
+
+
+# The model itself ----------------------------------------------------------------
+
+
+def test_a_model_is_a_pybamm_model(built):
+    assert isinstance(built, net.Model)
+    assert isinstance(built, pybamm.BaseModel)
+    assert cell(name="my cell").name == "my cell"
+    assert isinstance(built.definition, net.Definition)
+    assert built.phases == built.definition.phases == (graphite, electrolyte, nmc)
+    assert built.reactions == ANODIC
+    assert built.laws(electrolyte).laws.mixing == net.SolvationMixture(
+        solvent, Li_ion, anion
+    )
+    assert str(built.unknowns[graphite]) == "occupancy of Li, potential"
+    assert built.representation == multiscale()
+    assert isinstance(built.default_solver, pybamm.IDAKLUSolver)
+
+
+def test_parameters_of_a_reaction_state_its_equation(built):
+    described = built.parameter_descriptions
+    equation = "Li|graphite >> Li+|electrolyte + e-|graphite, as written"
+    reaction = "Negative intercalation"
+    for name in described:
+        if name.startswith(reaction):
+            assert equation in described[name]
+    assert (
+        "changes sign"
+        in described[f"{reaction} dimensionless reaction Gibbs energy [-]"]
+    )
+    assert "swap" in described[f"{reaction} charge-transfer coefficient [-]"]
+    assert (
+        "does not depend on the direction"
+        in described[f"{reaction} exchange-current density [A.m-2]"]
+    )
+    assert built.describe_parameters().splitlines()[:2] == [
+        "Reference temperature [K]",
+        "    Temperature of the model",
+    ]
+
+
+def test_title_keeps_capitals():
+    assert title("graphite") == "Graphite"
+    assert title("SEI") == "SEI"
+    assert title("NMC grains") == "NMC grains"
+
+
+def test_a_parameter_has_one_meaning():
+    parameters = Parameters()
+    assert parameters("a [m]", "a length").name == "a [m]"
+    parameters("a [m]", "a length")
+    with pytest.raises(ValueError, match="given two meanings"):
+        parameters("a [m]", "another length")
+    assert isinstance(
+        parameters.of_time("b [V]", "a potential"), pybamm.FunctionParameter
+    )
+    assert list(parameters.descriptions) == ["a [m]", "b [V]"]
+
+
+def test_a_definition_can_be_used_for_a_model(built, discharge):
+    definition = net.Definition(GEOMETRY, ANODIC, constitutive(), (graphite[e], nmc[e]))
+    model = net.Model.from_definition(definition, multiscale())
+    assert model.definition is definition
+    assert model.name == built.name
+    np.testing.assert_array_equal(
+        solve(model)["Voltage [V]"].entries, discharge["Voltage [V]"].entries
+    )
+    with pytest.raises(TypeError, match="built from a Definition"):
+        net.Model.from_definition([graphite], multiscale())
+
+
+def test_what_is_missing_is_reported_before_anything_is_built():
+    laws = net.Constitutive(
+        {electrolyte: constitutive().of_phase(electrolyte).laws}, defaults=DEFAULTS
+    )
+    with pytest.raises(net.IncompleteModelError, match=r"graphite: +no law of mixing"):
+        cell(constitutive=laws)
+
+
+def test_what_a_model_does_not_build_says_so():
+    with pytest.raises(NotImplementedError, match="solve_for is reserved"):
+        cell(solve_for={electrolyte: solvent})
+    with pytest.raises(TypeError, match="Cannot build a model for"):
+        cell(representation="spheres")
+    with pytest.raises(TypeError, match="missing 1 required positional argument"):
+        net.Model(GEOMETRY, [], constitutive())
+    neutral = net.Reaction("exchange", graphite[Li] >> electrolyte[solvent])
+    with pytest.raises(NotImplementedError, match="does not move charge"):
+        cell(reactions=(neutral, ANODIC[1]))

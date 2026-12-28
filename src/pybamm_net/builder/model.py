@@ -16,12 +16,11 @@ from ..definition import (
     Stack,
     Unknowns,
 )
-from ..representation import Multiscale, SingleParticle
+from ..representation import Multiscale
 from .porous_stack import build_porous_stack
-from .single_particle import build_single_particle
 
 #: What writes the equations of a model, for each representation.
-BUILDERS = {SingleParticle: build_single_particle, Multiscale: build_porous_stack}
+BUILDERS = {Multiscale: build_porous_stack}
 
 
 class Model(pybamm.lithium_ion.BaseModel):
@@ -49,9 +48,8 @@ class Model(pybamm.lithium_ion.BaseModel):
     constitutive
         The laws of each phase and of each reaction.
     representation
-        How the phases are resolved, such as :class:`~pybamm_net.Multiscale`,
-        which says on which scale each species moves, or
-        :class:`~pybamm_net.SingleParticle`.
+        How the phases are resolved: a :class:`~pybamm_net.Multiscale`, which
+        says on which scale each species moves.
     terminals
         Two charged species, each of a phase, through which the outside is
         connected to the model, such as ``(graphite[e], nmc[e])``: the

@@ -482,8 +482,10 @@ def test_definition_is_checked_to_be_consistent():
         defined(reactions=[FORMATION, FORMATION])
     with pytest.raises(TypeError, match="geometry of a model is a Stack"):
         defined(geometry=[(GRAPHITE, ELECTROLYTE)])
-    with pytest.raises(TypeError, match="reactions of a model are Reactions, not"):
+    with pytest.raises(TypeError, match=r"Reactions.*got the Phase 'graphite'"):
         defined(reactions=[GRAPHITE, ELECTROLYTE])
+    with pytest.raises(TypeError, match=r"Reactions.*got 'formation'"):
+        defined(reactions=["formation"])
 
 
 def test_definition_takes_its_phases_from_its_geometry():
