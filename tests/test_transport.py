@@ -141,15 +141,15 @@ def test_two_carrier_current_expression():
 def test_lattice_diffusion():
     closure = LatticeDiffusion(LatticeGas(beta=1.5), c_max=3e4, D0=1e-14)
     y = 0.2
-    # y (1 - y) Gamma = y + 2 beta y^2 (1 - y)
-    assert closure.diffusivity(y) == pytest.approx(1e-14 * (0.2 + 3 * 0.04 * 0.8))
+    # (1 - y) Gamma = 1 + 2 beta y (1 - y)
+    assert closure.diffusivity(y) == pytest.approx(1e-14 * (1 + 3 * 0.2 * 0.8))
     assert closure.gradient_coefficient(y) == pytest.approx(
         3e4 * closure.diffusivity(y)
     )
-    # an ideal lattice has D = D0 y, so it vanishes only when empty
-    assert LatticeDiffusion(LatticeGas(), 3e4, 1e-14).diffusivity(
-        0.999
-    ) == pytest.approx(0.999e-14)
+    # an ideal lattice has D = D0 at every occupancy: Fick's law
+    ideal = LatticeDiffusion(LatticeGas(), 3e4, 1e-14)
+    for filled in (1e-3, 0.5, 0.999):
+        assert ideal.diffusivity(filled) == pytest.approx(1e-14)
 
 
 def test_ohmic_current():
@@ -395,3 +395,30 @@ def test_diffusion_potential_gives_the_potential_drop():
     assert drop == pytest.approx(
         closure.diffusion_potential(0.2) - closure.diffusion_potential(0.6)
     )
+
+
+# Diffusion driven by a chemical potential ---------------------------------------
+
+
+def test_mobility_of_lattice_diffusion():
+    closure = LatticeDiffusion(LatticeGas(1.5), c_max=3e4, D0=1e-14)
+    assert closure.mobility(0.2) == pytest.approx(3e4 * 1e-14 * 0.2 * 0.8)
+    # both an empty and a full lattice stop the lithium
+    assert closure.mobility(0.0) == closure.mobility(1.0) == 0
+    y = pybamm.Variable("y")
+    assert closure.mobility(y) == 3e4 * 1e-14 * y * (1 - y)
+
+
+@pytest.mark.parametrize("beta", [0.0, 1.5, -4.5])
+def test_mobility_along_the_gradient_of_y_is_lattice_diffusion(beta):
+    """M grad f = M f' grad y is the flux of the law along the gradient of
+    y: one law, written two ways."""
+    mixing = LatticeGas(beta)
+    closure = LatticeDiffusion(mixing, c_max=3e4, D0=1e-14)
+    y, h = np.linspace(0.05, 0.95, 19), 1e-6
+    slope = (mixing.f(y + h) - mixing.f(y - h)) / (2 * h)
+    np.testing.assert_allclose(
+        closure.gradient_coefficient(y), closure.mobility(y) * slope, rtol=1e-7
+    )
+    # along the gradient of y it runs backwards inside the spinodal
+    assert (closure.gradient_coefficient(0.5) < 0) == (beta < -2)

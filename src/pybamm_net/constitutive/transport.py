@@ -244,12 +244,28 @@ class TwoCarrierTransport(_TwoCarrierFluxes):
 
 @dataclass(frozen=True)
 class LatticeDiffusion:
-    """Diffusion of intercalated lithium in the active material (SEI 2, Eq. 8a),
+    """Diffusion of a guest on the sites of a lattice, along the gradient of
+    its chemical potential mu, in units of R T,
 
-        N = -c_max D0 y (1 - y) Gamma grad y.
+        N = -c_max D0 y (1 - y) grad mu.
 
-    The factor y (1 - y) is the mobility of a lattice gas: both an empty and a
-    full lattice hinder the motion of lithium.
+    The factor y (1 - y) is the mobility of a lattice gas: y is the guest that
+    there is to move, and 1 - y the chance that the site next to it is free.
+    D0 is the diffusivity of one guest on an empty lattice (its tracer
+    diffusivity in the dilute limit). Where mu is the mixing function f(y),
+    the same flux along the gradient of y is
+
+        N = -c_max D0 (1 - y) Gamma grad y,    Gamma = y df/dy,
+
+    so that D0 (1 - y) Gamma is the chemical diffusivity: D0 for an ideal
+    lattice, which is Fick's law.
+
+    This is the law of Landstorfer (2020), Eqs. 34, 36 and 114, of Ferguson
+    and Bazant (2012), Eqs. 11 and 12, and of the Cahn-Hilliard models of
+    intercalation. SEI 1 and SEI 2 (Eq. 8a) print D0 y (1 - y) Gamma grad y,
+    with a factor y more, which is taken here for a slip: y (1 - y) is the
+    factor of grad mu, and one y is already in Gamma. With it a guest on an
+    empty lattice would not move.
 
     Parameters
     ----------
@@ -265,12 +281,21 @@ class LatticeDiffusion:
     c_max: Any
     D0: Any
 
+    def mobility(self, y):
+        """Coefficient M = c_max D0 y (1 - y) of -grad mu in the molar flux
+        [mol.m-1.s-1], with mu the chemical potential in units of R T. Where
+        mu is the mixing function alone, M grad mu is
+        :meth:`gradient_coefficient` times grad y, since Gamma = y df/dy. In
+        a phase with a gradient energy mu is not a function of y, and the
+        flux is written with this."""
+        return self.c_max * self.D0 * y * (1 - y)
+
     def diffusivity(self, y):
-        """Chemical diffusivity D0 y (1 - y) Gamma [m2.s-1]."""
-        return self.D0 * y * (1 - y) * self.mixing.Gamma(y)
+        """Chemical diffusivity D0 (1 - y) Gamma [m2.s-1]."""
+        return self.D0 * (1 - y) * self.mixing.Gamma(y)
 
     def gradient_coefficient(self, y):
-        """Coefficient K = c_max D0 y (1 - y) Gamma of -grad y in the molar flux
+        """Coefficient K = c_max D0 (1 - y) Gamma of -grad y in the molar flux
         [mol.m-1.s-1]."""
         return self.c_max * self.diffusivity(y)
 

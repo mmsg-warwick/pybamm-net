@@ -43,7 +43,13 @@ def get_parameter_values():
 
     The reference diffusivities of the particles and the exchange-current
     densities are starting points for a fit to a 1C discharge, not measured
-    values.
+    values. The diffusivities were fitted there with the flux of SEI 2 as it
+    is printed, -c_max D0 y^2 (1 - y) grad mu, and are used here, without a
+    new fit, in the law of the library, -c_max D0 y (1 - y) grad mu (see
+    :class:`pybamm_net.constitutive.LatticeDiffusion`): the lithium of this
+    cell diffuses faster than that of the fit, by the inverse of its
+    occupancy. A reference diffusivity that is the function D0 y of the
+    occupancy y gives the cell of the fit.
 
     The Gibbs energies of the two intercalation reactions are those of the
     reactions as the model writes them, away from the particle:

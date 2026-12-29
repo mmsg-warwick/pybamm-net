@@ -6,6 +6,7 @@ from .builder import Model
 from .definition import (
     BulkLayer,
     ButlerVolmer,
+    CahnHilliard,
     Conduction,
     Constitutive,
     Defaults,
@@ -53,6 +54,7 @@ __all__ = [
     "Bruggeman",
     "BulkLayer",
     "ButlerVolmer",
+    "CahnHilliard",
     "Conduction",
     "Constitutive",
     "Defaults",

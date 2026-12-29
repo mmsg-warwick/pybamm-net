@@ -24,11 +24,16 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   net.FullCell() and net.FullCellWithSEI() are the prebuilt cells
   (pybamm_net.prebuilt), thin subclasses of net.Model that only pass it
   data, with the parameter sets LGM50_NET and LGM50_NET_SEI.
-- State: on branch api-redesign, the redesign (step 14 of the brief) is
-  complete through 14h: 14g (ForwardOnly) and 14h (net.Stack, BulkLayer,
-  PorousLayer with stated interfaces, phases without regions; net.Multiscale
-  with Spheres, Shells, EffectiveMedium). Not built yet: bulk layers, blends (two phases of spheres in a
-  layer), a macroscale in more than one dimension. In 14f the old API (the
+- State: the redesign (step 14 of the brief) is merged in main, complete
+  through 14h. On branch phase-separation, step 15 (phase separation, the
+  port of PR #1) is complete: the law of mixing net.CahnHilliard(guest,
+  host), its build for spheres (PotentialBalance, GradientEnergy), the
+  parameter set LFP_like_NET (illustrative, no prebuilt cell) and notebook
+  07. It is refused outside spheres and under a shell. In step 14: 14g (ForwardOnly)
+  and 14h (net.Stack, BulkLayer, PorousLayer with stated interfaces, phases
+  without regions; net.Multiscale with Spheres, Shells, EffectiveMedium).
+  Not built yet: bulk layers, blends (two phases of spheres in a layer), a
+  macroscale in more than one dimension. In 14f the old API (the
   monolithic cells of package assembly, GrowthLimitedSEI, the Chen2020 sets,
   measured transport) was removed.
 - Checks that stand in for the paper code: conservation; PyBaMM's DFN through
@@ -53,6 +58,13 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
 - Known bug in parametrisation-NET: the entropy term of Gamma_electrode has
   the wrong sign, +(omega-1)^2/(omega D) for -(1-omega)^2/(omega D). Its
   fitted particle diffusivities were obtained with that Gamma.
+- Slip in SEI 1 and SEI 2 (Eq. 8a), carried into all three reference codes:
+  the particle flux is printed as -c_max D0 y(1-y) Gamma grad y with
+  Gamma = y df/dy, which counts y twice. The library has the standard law,
+  -c_max D0 y(1-y) grad mu = -c_max D0 (1-y) Gamma grad y (Landstorfer 2020,
+  Eqs. 34, 36, 114; decided Dec 28, 2026). The reference diffusivities of
+  LGM50_NET were fitted with the printed form and are not refitted; a
+  diffusivity given as the function D0*y recovers the old law.
 
 ## Conventions
 - Sign: anodic-positive, normal from active material to electrolyte

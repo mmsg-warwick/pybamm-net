@@ -8,6 +8,7 @@ import pybamm
 from .. import constitutive
 from ..constitutive.thermodynamics import F
 from ..definition import (
+    CahnHilliard,
     Conduction,
     ForwardOnly,
     Immobile,
@@ -19,11 +20,12 @@ from ..definition import (
 )
 from ..definition import Equilibrium as AtEquilibrium
 from ..geometry import Domain, Shell, sphere_specific_area
-from ..species import Balance, ChargeBalance, Conservation, Exchange
+from ..species import Balance, ChargeBalance, Conservation, Exchange, PotentialBalance
 from .parameters import Parameters, title
 from .physics import (
     check_scales,
     equilibrium,
+    gradient_energy,
     initial_occupancy,
     interface,
     lattice_diffusion,
@@ -38,6 +40,9 @@ from .physics import (
 #: Points along a layer with particles, along one without, along the radius
 #: of a particle and across a shell, by default.
 POINTS_ELECTRODE, POINTS_SEPARATOR, POINTS_RADIUS, POINTS_SHELL = 20, 10, 20, 10
+#: Points along the radius of a particle that separates into two phases, by
+#: default: it has an interface to resolve.
+POINTS_RADIUS_INTERFACE = 40
 
 
 def coordinate(prefix: str, name: str) -> str:
@@ -65,10 +70,23 @@ class _Solid:
     radius: Any
     specific_area: Any
     shell: "_Shell | None" = None
+    #: The gradient energy of the phase and the chemical potential of the
+    #: guest, in units of R T, which is then an unknown along the radius.
+    energy: constitutive.GradientEnergy | None = None
+    mu: pybamm.Symbol | None = None
 
     @property
     def y_surface(self):
+        if self.energy is not None:
+            # the occupancy has no gradient at the surface
+            return constitutive.flat_boundary_value(self.y)
         return pybamm.surf(self.y)
+
+    @property
+    def mu_surface(self):
+        """What a reaction on the surface takes for the chemical potential of
+        the guest, where that is not the mixing function at the occupancy."""
+        return None if self.mu is None else pybamm.surf(self.mu)
 
 
 @dataclass
@@ -156,7 +174,11 @@ def build_porous_stack(built) -> None:
 
     * In the particles of each layer, the balance of the species whose
       occupancy is the unknown is solved along the radius, at every point of
-      the layer, with the reactions as its condition on the surface.
+      the layer, with the reactions as its condition on the surface. Where
+      the law of mixing of the particles has a gradient energy
+      (CahnHilliard), the chemical potential of that species is an unknown
+      along the radius too, the balance runs along its gradient, and the
+      reactions take its value at the surface.
     * In each layer with particles, the balance of the charge of their phase
       is solved for its potential, with the reactions as its source.
     * In the pores, the balances of the species and of the charge are solved
@@ -185,6 +207,13 @@ def build_porous_stack(built) -> None:
     # Who is where ---------------------------------------------------------------------
     pore = stack.pores
     check_scales(definition, stack.resolution)
+    for phase, how in stack.resolution.items():
+        law = definition.laws(phase).laws.mixing
+        if isinstance(law, CahnHilliard) and phase not in stack.spheres:
+            raise not_built(
+                f"{law} of phase {phase.name!r} in {type(how).__name__}, which "
+                "are not spheres,"
+            )
     layers = [Domain(name, coordinate("x", name)) for name in stack.layers]
     cell = Domain.union("stack", "x", *layers)
     if definition.terminals is None:
@@ -240,6 +269,7 @@ def build_porous_stack(built) -> None:
             )
         carrier = conductions[0].carrier
         mixing = mixing_function(laws, parameters, T)
+        energy = gradient_energy(laws, mixing, parameters)
         particle = Domain.particle(particles, coordinate("r", particles), layer)
         Layer = title(name)
         volume_fraction = parameters(
@@ -267,14 +297,26 @@ def build_porous_stack(built) -> None:
             volume_fraction=volume_fraction,
             radius=radius,
             specific_area=sphere_specific_area(volume_fraction, radius),
+            energy=energy,
         )
+        if energy is not None:
+            solids[phase].mu = particle.variable(
+                f"{title(phase.name)} dimensionless chemical potential of {guest} [-]"
+            )
         built._geometry |= particle.geometry(0, radius)
-        built._var_pts[particle.coordinate] = POINTS_RADIUS
+        built._var_pts[particle.coordinate] = (
+            POINTS_RADIUS if energy is None else POINTS_RADIUS_INTERFACE
+        )
 
     # The shells on the particles ---------------------------------------------------
     shells: dict[Phase, _Shell] = {}
     for phase, on in stack.shells.items():
         solid = solids[on]
+        if solid.energy is not None:
+            raise not_built(
+                f"Phase {on.name!r} with {solid.laws.laws.mixing} under the "
+                f"shells of phase {phase.name!r}"
+            )
         shells[phase] = solid.shell = _shell(
             definition.laws(phase), solid, parameters, T
         )
@@ -309,8 +351,15 @@ def build_porous_stack(built) -> None:
         return seen
 
     def activities(reaction: Reaction, seen: dict) -> dict:
+        # of a phase with a gradient energy a reaction takes the chemical
+        # potential at the surface, which is not that of its occupancy there
+        potentials = {phase: solid.mu_surface for phase, solid in solids.items()}
         return {
-            constituent: log_activity(constituent, *seen[constituent.phase][:3])
+            constituent: log_activity(
+                constituent,
+                *seen[constituent.phase][:3],
+                potential=potentials.get(constituent.phase),
+            )
             for constituent in reaction.stoichiometry
         }
 
@@ -472,17 +521,33 @@ def build_porous_stack(built) -> None:
     for phase, solid in solids.items():
         Layer = title(solid.layer.name)
         diffusion = lattice_diffusion(solid.laws, solid.mixing, solid.y, T, parameters)
-        conservation.add(
-            Balance(
+        common = {
+            "site_concentration": solid.site_concentration,
+            "volume_fraction": solid.volume_fraction,
+            "exchanges": [Exchange(out_of_particle[phase])],
+        }
+        if solid.energy is None:
+            balance = Balance(
                 phase.name,
                 solid.particle,
                 solid.y,
                 diffusion.gradient_coefficient(solid.y),
-                site_concentration=solid.site_concentration,
-                volume_fraction=solid.volume_fraction,
-                exchanges=[Exchange(out_of_particle[phase])],
+                **common,
             )
-        )
+        else:
+            # the flux runs along the gradient of the chemical potential, which
+            # is an unknown: along that of the occupancy it would run backwards
+            # between the two phases
+            balance = PotentialBalance(
+                phase.name,
+                solid.particle,
+                solid.y,
+                diffusion.mobility(solid.y),
+                potential=solid.mu,
+                potential_law=solid.energy.chemical_potential(solid.y),
+                **common,
+            )
+        conservation.add(balance)
         conductivity = parameters(
             f"{title(phase.name)} conductivity [S.m-1]",
             f"Conductivity of {phase} for {solid.carrier}",
@@ -647,6 +712,12 @@ def build_porous_stack(built) -> None:
         Q: zero,
         **{solid.y: y_initial[phase] for phase, solid in solids.items()},
         **{solid.phi: phi_initial[phase] for phase, solid in solids.items()},
+        # a uniform particle has no gradients: the potential is the mixing function
+        **{
+            solid.mu: solid.mixing.f(y_initial[phase])
+            for phase, solid in solids.items()
+            if solid.mu is not None
+        },
     }
     for phase, shell in shells.items():
         rate = shell.geometry.thickness_rate
@@ -721,6 +792,12 @@ def build_porous_stack(built) -> None:
                 solid.volume_fraction, solid.layer.name
             ),
         }
+        if solid.mu is not None:
+            potential = f"dimensionless chemical potential of {solid.guest} [-]"
+            built.variables |= {
+                f"{Phase_} {potential}": solid.mu,
+                f"{Phase_} surface {potential}": solid.mu_surface,
+            }
     for phase, shell in shells.items():
         geometry, layer = shell.geometry, shell.solid.layer
         Phase_ = title(phase.name)

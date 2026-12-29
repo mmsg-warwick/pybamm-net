@@ -19,6 +19,7 @@ from .declarations import Constituent, Equation, Phase, Side, Species
 from .definition import Definition
 from .laws import (
     ButlerVolmer,
+    CahnHilliard,
     Charge,
     Conduction,
     Constraint,
@@ -47,6 +48,7 @@ from .reactions import Reaction
 __all__ = [
     "BulkLayer",
     "ButlerVolmer",
+    "CahnHilliard",
     "Charge",
     "Conduction",
     "Constituent",

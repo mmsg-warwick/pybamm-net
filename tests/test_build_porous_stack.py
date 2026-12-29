@@ -111,6 +111,27 @@ def parameter_values(**changes):
     return pybamm.ParameterValues(lgm50_net.get_parameter_values() | changes)
 
 
+def as_in_v0_1_0() -> dict:
+    """The diffusivities of the particles that give the law of version 0.1.0,
+    whose stored solutions are the reference. It had the flux
+    -c_max D0 y^2 (1 - y) grad mu, as SEI 1 and SEI 2 print it; the law is now
+    -c_max D0 y (1 - y) grad mu, and a reference diffusivity that is the old
+    one times the occupancy gives the old flux."""
+    set_ = lgm50_net.get_parameter_values()
+
+    def old(name):
+        D0 = set_[name]
+        return lambda y, T: D0 * y
+
+    return {
+        name: old(name)
+        for name in (
+            "Graphite reference diffusivity [m2.s-1]",
+            "NMC reference diffusivity [m2.s-1]",
+        )
+    }
+
+
 def solve(model, values=None, t_end=T_END, **changes):
     if values is None:
         values = parameter_values()
@@ -134,6 +155,12 @@ def discharge(built):
     return solve(built)
 
 
+@pytest.fixture(scope="module")
+def stored(built):
+    """The discharge whose solution is stored, with the law of version 0.1.0."""
+    return solve(built, parameter_values(**as_in_v0_1_0()))
+
+
 # Against the cell assembled by hand ---------------------------------------------
 
 SAME = (
@@ -151,7 +178,7 @@ SAME = (
 
 
 @pytest.mark.parametrize("name", SAME)
-def test_equal_to_the_cell_assembled_by_hand(discharge, name):
+def test_equal_to_the_cell_assembled_by_hand(stored, name):
     # The stored solution was computed on one machine. On another system or
     # version of Python the solver takes other steps, and the two differ by
     # its tolerance (1e-8), amplified in the current densities, which follow
@@ -159,20 +186,20 @@ def test_equal_to_the_cell_assembled_by_hand(discharge, name):
     expected = REFERENCE[f"cell: {name}"]
     scale = np.abs(expected).max()
     np.testing.assert_allclose(
-        discharge[name].entries, expected, rtol=1e-5, atol=1e-5 * scale
+        stored[name].entries, expected, rtol=1e-5, atol=1e-5 * scale
     )
 
 
-def test_total_amounts_are_those_of_the_cell_assembled_by_hand(discharge):
+def test_total_amounts_are_those_of_the_cell_assembled_by_hand(stored):
     particles = (
-        discharge["Total Li in graphite [mol]"].entries
-        + discharge["Total Li in NMC [mol]"].entries
+        stored["Total Li in graphite [mol]"].entries
+        + stored["Total Li in NMC [mol]"].entries
     )
     np.testing.assert_allclose(
         particles, REFERENCE["cell: Total Li in particles [mol]"], rtol=1e-12
     )
     np.testing.assert_allclose(
-        discharge["Total Li+ in electrolyte [mol]"].entries,
+        stored["Total Li+ in electrolyte [mol]"].entries,
         REFERENCE["cell: Total Li+ in electrolyte [mol]"],
         rtol=1e-12,
     )
@@ -285,7 +312,7 @@ def run_experiment(model, values=None):
 
 @pytest.fixture(scope="module")
 def experiment(built):
-    return run_experiment(built)
+    return run_experiment(built, parameter_values(**as_in_v0_1_0()))
 
 
 def test_experiment_runs_every_step(experiment):

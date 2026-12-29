@@ -155,6 +155,63 @@ class LatticeGas(Mixing):
     """A guest on the sites of a host, with an interaction between guests (SEI
     2, Eq. 7). The composition is the fraction of the sites that are filled.
 
+    It is for a phase that stays one phase. Beyond the critical value of its
+    interaction parameter, -2, the free energy has a miscibility gap, in which
+    diffusion runs backwards and nothing sets the width of the interface
+    between the two phases: the equations are ill-posed. The value is known
+    only with the parameters, so the build cannot refuse it. A material that
+    separates takes :class:`CahnHilliard`.
+
+    Parameters
+    ----------
+    guest
+        The species on the sites.
+    host
+        The species whose sites they are.
+    """
+
+    guest: Species
+    host: Species
+    requires: ClassVar[tuple[type[Law], ...]] = (Incompressible,)
+
+    @property
+    def compositions(self):
+        return (self.guest,)
+
+    @property
+    def filler(self):
+        return self.host
+
+    @property
+    def carries_volume(self):
+        return (self.host,)
+
+
+@dataclass(frozen=True)
+class CahnHilliard(Mixing):
+    """A guest on the sites of a host that separates into two phases, one
+    poor and one rich in the guest: a lattice gas whose free energy also pays
+    for gradients of the composition (Cahn and Hilliard),
+
+        G = c_max R T int [g(y) + l^2 / 2 |grad y|^2] dV,
+
+    with g the free energy of mixing of :class:`LatticeGas` and l the gradient
+    length. The chemical potential of the guest, in units of R T, is then
+
+        mu = f(y) - l^2 div(grad y),
+
+    which is not a function of the composition alone: it is a field of its
+    own, the transport of the guest runs along its gradient, and a reaction
+    takes its value at the interface. The composition has no gradient along
+    the normal on the boundary of the phase.
+
+    Its parameters are the interaction parameter of the lattice gas, which
+    separates into two phases below -2, and the gradient length, which sets
+    the width of the interface between them: about l for an interaction
+    parameter of -4.5. A mesh has to resolve that width. With an interaction
+    parameter above -2 there is one phase, and as l tends to zero the law
+    tends to :class:`LatticeGas`.
+
     Parameters
     ----------
     guest

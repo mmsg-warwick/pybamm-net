@@ -75,8 +75,8 @@ def constant(y, mixing):
 
 
 def lattice_gas(y, mixing):
-    # SEI 2, Eq. (8a): N = -c_max D0 y (1 - y) Gamma grad y
-    return C_MAX * D_0 * y * (1 - y) * mixing.Gamma(y)
+    # N = -c_max D0 (1 - y) Gamma grad y, which is -c_max D0 y (1 - y) grad mu
+    return C_MAX * D_0 * (1 - y) * mixing.Gamma(y)
 
 
 @pytest.mark.parametrize("gradient_coefficient", [constant, lattice_gas])
