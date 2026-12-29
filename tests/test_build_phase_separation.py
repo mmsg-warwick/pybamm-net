@@ -451,8 +451,12 @@ def electrode_potential(step):
 
 
 def plateau(step):
+    """The potential of the positive electrode from 20 to 80 % of a step, at
+    equal intervals of charge: the solver chooses its own times, which differ
+    from one machine to another, and a mean over them is not a mean over the
+    step."""
     potential, passed = electrode_potential(step)
-    return potential[(passed > 0.2) & (passed < 0.8)]
+    return np.interp(np.linspace(0.2, 0.8, 601), passed, potential)
 
 
 def filling(step):
@@ -518,7 +522,7 @@ def test_the_plateaus_are_between_the_spinodal_and_the_two_phase_state(cycle):
     discharge = plateau(cycle.cycles[0])
     assert discharge.min() == pytest.approx(-overshoot(), abs=3e-3)
     assert -1e-3 < discharge.max() < 0
-    assert -0.6 * overshoot() < discharge.mean() < -0.3 * overshoot()
+    assert -0.5 * overshoot() < discharge.mean() < -0.25 * overshoot()
     # the charge mirrors it
     charge = plateau(cycle.cycles[2])
     assert charge.max() == pytest.approx(overshoot(), abs=3e-3)
@@ -530,10 +534,11 @@ def test_charge_and_discharge_differ(cycle, one_phase):
     def gap(solution):
         return plateau(solution.cycles[2]).mean() - plateau(solution.cycles[0]).mean()
 
-    # at C/20 the two are apart by nearly the overshoot of one spinodal
-    assert 0.8 * overshoot() < gap(cycle) < 2 * overshoot()
+    # at C/20 the two are apart by three quarters of the overshoot of one
+    # spinodal, 27 mV
+    assert 0.6 * overshoot() < gap(cycle) < 2 * overshoot()
     # which is not resistance: without the gap in the free energy the two are
-    # within 5 mV
+    # within 5 mV (0.6 mV)
     assert abs(gap(one_phase)) < 5e-3
 
 
