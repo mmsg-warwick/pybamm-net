@@ -61,6 +61,11 @@ solution = pybamm.Simulation(
 - `net.dfn_parameter_values(model)`: the parameters with which PyBaMM's DFN
   is a cell without a layer.
 
+A third parameter set, `LFP_like_NET`, has no prebuilt cell. It is for a cell
+built from blocks whose positive active material, a phase called "LFP",
+separates into two phases (`net.CahnHilliard`); its values are illustrative.
+`examples/07-a-phase-separating-electrode.ipynb` builds that cell.
+
 ## Advanced use: a model from its blocks
 
 The cell without an SEI, in full:
@@ -307,6 +312,14 @@ reaction between phases that have no interface is refused.
   those contain a thermodynamic factor that the free energy already fixes.
   `MeasuredMixing` is the one law that reads a measurement, an open-circuit
   potential, because that curve is the free energy itself.
+- `LatticeDiffusion` is the flux -c_max D0 y (1 - y) grad mu of a guest on a
+  lattice, with D0 the diffusivity of one guest on an empty lattice. SEI 1
+  and SEI 2 print it with a factor y more, which is taken for a slip.
+- `CahnHilliard` is a lattice gas with a gradient energy, for a material
+  that separates into two phases. The chemical potential of its guest is
+  then an unknown in each particle, and reactions take it at the surface.
+  It is built for spheres. `LatticeGas` is for one phase: with an
+  interaction parameter below -2 it is ill-posed.
 
 ## What is underneath
 
@@ -329,9 +342,12 @@ A model says so when it meets one of these:
   product;
 - a reaction that does not conserve volume, which makes the electrolyte flow;
 - a potential that varies within a particle, or a species on both scales;
+- `CahnHilliard` in a phase that is not resolved as spheres, or in spheres
+  under a shell;
 - `solve_for=`, the choice of the variables that are solved for.
 
 ## Examples
 
-`examples/01-quick-start.ipynb` to `examples/06-a-cell-and-the-dfn.ipynb`,
+`examples/01-quick-start.ipynb` to
+`examples/07-a-phase-separating-electrode.ipynb`,
 listed in the README.

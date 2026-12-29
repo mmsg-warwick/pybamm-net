@@ -26,9 +26,10 @@ Brosa Planella. Licence: BSD-3. Repo: mmsg-warwick/pybamm-net.
   data, with the parameter sets LGM50_NET and LGM50_NET_SEI.
 - State: the redesign (step 14 of the brief) is merged in main, complete
   through 14h. On branch phase-separation, step 15 (phase separation, the
-  port of PR #1) is at 15c: the law of mixing net.CahnHilliard(guest, host),
-  its build for spheres (PotentialBalance, GradientEnergy) and the parameter
-  set LFP_like_NET. The notebook is not written yet. In step 14: 14g (ForwardOnly)
+  port of PR #1) is complete: the law of mixing net.CahnHilliard(guest,
+  host), its build for spheres (PotentialBalance, GradientEnergy), the
+  parameter set LFP_like_NET (illustrative, no prebuilt cell) and notebook
+  07. It is refused outside spheres and under a shell. In step 14: 14g (ForwardOnly)
   and 14h (net.Stack, BulkLayer, PorousLayer with stated interfaces, phases
   without regions; net.Multiscale with Spheres, Shells, EffectiveMedium).
   Not built yet: bulk layers, blends (two phases of spheres in a layer), a
